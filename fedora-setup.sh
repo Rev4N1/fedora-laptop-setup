@@ -67,6 +67,7 @@ CFG_TOUCHPAD_SPEED="0.45"    # GNOME pointer speed, -1.0 (slow) .. 1.0 (fast)
 CFG_AUDIO="auto"             # speaker profile: auto (T14 Gen 1 only) | off | force
 CFG_EXTRA_PACKAGES=""        # extra dnf packages, space separated
 CFG_FPRINT_FIX="keepalive"   # fingerprint wake-up delay fix: keepalive | usb | both | off
+CFG_CARDREADER_FIX="on"      # keep the Realtek SD card reader awake so it sees cards: on | off
 REBOOT_PROMPT=1              # ask "reboot now?" when a new kernel waits: 1 | 0
 
 # ------------------------------------------------------------------ state ---
@@ -1482,6 +1483,9 @@ stage_laptop() {
 
   fprint_fix
 
+  log "SD card reader"
+  cardreader_fix
+
   enrolled="$(fprintd-list "$USER" 2>/dev/null || true)"
   if grep -q ' - #[0-9]' <<<"$enrolled"; then
     ok "fingerprint enrolled and enabled for login/sudo"
@@ -1618,6 +1622,46 @@ $rule_line"
       run_sh 'for d in /sys/bus/usb/devices/*; do [ "$(cat "$d/idVendor" 2>/dev/null)" = 06cb ] && [ -e "$d/power/control" ] && echo auto | sudo tee "$d/power/control" >/dev/null; done; true'
     fi
   fi
+  return 0
+}
+
+# cardreader_fix — the T14's Realtek RTS522A reader (PCI 10ec:522a, rtsx_pci)
+# goes into runtime suspend and then misses card insertions: a card stays
+# invisible until something touches the device (lspci -vv wakes it). Keeping
+# it out of runtime PM fixes that, for a little idle power. Applies to any
+# Realtek PCIe card reader (vendor 0x10ec, class 0xff0000 — not the NICs).
+cardreader_fix() {
+  local rule=/etc/udev/rules.d/99-fedora-setup-cardreader-awake.rules
+  local d found=""
+  for d in /sys/bus/pci/devices/*; do
+    [[ "$(cat "$d/vendor" 2>/dev/null)" == 0x10ec && "$(cat "$d/class" 2>/dev/null)" == 0xff0000 ]] && found=$d
+  done
+  case $CFG_CARDREADER_FIX in
+    on|off) ;;
+    *) warn "CFG_CARDREADER_FIX='$CFG_CARDREADER_FIX' is not on|off — skipping"; return 0 ;;
+  esac
+  if [[ $CFG_CARDREADER_FIX == off || -z $found ]]; then
+    [[ -z $found ]] && ok "no Realtek PCIe card reader — nothing to do"
+    if [[ -f $rule ]]; then
+      run sudo rm -f "$rule"
+      run sudo udevadm control --reload || true
+      # Removing the rule doesn't undo power/control; put the default back.
+      [[ -n $found ]] && run_sh "echo auto | sudo tee $found/power/control >/dev/null"
+      ok "card reader power management back to default"
+    fi
+    return 0
+  fi
+  local want='# Managed by fedora-setup.sh (CFG_CARDREADER_FIX): keep the Realtek card
+# reader out of runtime suspend, where it misses inserted SD cards.
+ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10ec", ATTR{class}=="0xff0000", ATTR{power/control}="on"'
+  if [[ -f $rule && "$(cat "$rule")" == "$want" ]]; then
+    ok "card reader already kept awake"
+  else
+    write_root_file "$rule" <<<"$want"
+    run sudo udevadm control --reload || true
+    ok "card reader kept awake (sees SD cards as soon as they go in)"
+  fi
+  run_sh "echo on | sudo tee $found/power/control >/dev/null"
   return 0
 }
 

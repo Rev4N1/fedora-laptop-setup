@@ -91,6 +91,7 @@ There is no config file: the few settings live at the top of
 | `CFG_AUDIO` | `auto` | `auto` (T14 Gen 1 only), `off`, `force` |
 | `CFG_EXTRA_PACKAGES` | empty | extra dnf packages, space separated |
 | `CFG_FPRINT_FIX` | `keepalive` | `keepalive`, `usb`, `both`, `off` (see fingerprint below) |
+| `CFG_CARDREADER_FIX` | `on` | `on`, `off`: keep the Realtek SD card reader awake, or it misses inserted cards |
 | `REBOOT_PROMPT` | `1` | ask before rebooting at the end |
 
 Edit them in this repo and push: every machine picks the change up on its
