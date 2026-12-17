@@ -1113,7 +1113,7 @@ gnome_extensions_update() {
   if have gnome-extensions; then
     local uuid state bad=""
     for uuid in $(gnome-extensions list --user 2>/dev/null); do
-      state="$(gnome-extensions info "$uuid" 2>/dev/null | sed -n 's/^ *State: *//p')"
+      state="$(gnome-extensions info "$uuid" 2>/dev/null | sed -n 's/^ *State: *//p' || true)"
       case "$state" in
         *"OUT OF DATE"*|*ERROR*) bad+="       $uuid ($state)"$'\n' ;;
       esac
