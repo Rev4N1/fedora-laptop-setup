@@ -237,15 +237,37 @@ gset() {
 
 # Install only what is missing, so re-runs stay quiet and fast.
 dnf_install() {
-  local missing=() p
+  local missing=() present=() p
   for p in "$@"; do
-    installed "$p" || missing+=("$p")
+    if installed "$p"; then present+=("$p"); else missing+=("$p"); fi
   done
+  (( ${#present[@]} == 0 )) || dnf_keep "${present[@]}"
   if (( ${#missing[@]} == 0 )); then
     ok "already installed: $*"
     return 0
   fi
   run sudo dnf install -y "${missing[@]}"
+}
+
+# dnf_keep PKG... — a package that came in as a dependency (of a desktop
+# app, or of another tool) stays marked that way when the script asks for
+# it later, so 'dnf autoremove' would take it away and the next run put it
+# back. Mark the ones the script wants as installed on purpose. The list of
+# unneeded packages is read once per run.
+UNNEEDED=""
+UNNEEDED_READ=0
+dnf_keep() {
+  if (( ! UNNEEDED_READ )); then
+    UNNEEDED="$(dnf repoquery --unneeded --qf '%{name}\n' 2>/dev/null || true)"
+    UNNEEDED_READ=1
+  fi
+  [[ -n $UNNEEDED ]] || return 0
+  local p keep=()
+  for p in "$@"; do
+    grep -qxF -- "$p" <<<"$UNNEEDED" && keep+=("$p")
+  done
+  (( ${#keep[@]} )) || return 0
+  run sudo dnf mark user "${keep[@]}" || warn "could not mark as wanted: ${keep[*]}"
 }
 
 # Same, but a failure is a warning: one unavailable optional package must not
@@ -511,7 +533,7 @@ preflight() {
   have lspci && pci="$(lspci 2>/dev/null || true)"
   # grep -Ei here consumes all of lspci, so there is no SIGPIPE to fight with
   # under `set -o pipefail`; the word-boundary test then runs on a here-string.
-  [[ -n "$pci" ]] && gpus="$(grep -Ei 'VGA|3D controller|Display' <<<"$pci" || true)"
+  [[ -n "$pci" ]] && gpus="$(grep -Ei '(VGA compatible|3D|Display) controller' <<<"$pci" || true)"
   if [[ -n "$gpus" ]]; then
     ok "GPU: ${gpus//$'\n'/; }"
   else
@@ -804,7 +826,7 @@ stage_flatpak() {
 gpu_lines() {
   local pci=""
   have lspci && pci="$(lspci 2>/dev/null || true)"
-  [[ -n "$pci" ]] && grep -Ei 'VGA|3D controller|Display' <<<"$pci" || true
+  [[ -n "$pci" ]] && grep -Ei '(VGA compatible|3D|Display) controller' <<<"$pci" || true
 }
 amd_gpu()   { grep -qiE '\b(amd|ati|radeon)\b' <<<"$(gpu_lines)"; }
 intel_gpu() { grep -qiE '\bintel\b' <<<"$(gpu_lines)"; }
@@ -1534,7 +1556,8 @@ stage_health() {
 
   log "SSD health"
   local disk
-  disk="$(lsblk -ndo NAME,TYPE 2>/dev/null | awk '$2=="disk" {print $1; exit}' || true)"
+  # zram (compressed swap in RAM) is listed as a disk too, and often first.
+  disk="$(lsblk -ndo NAME,TYPE 2>/dev/null | awk '$2=="disk" && $1 !~ /^zram/ {print $1; exit}' || true)"
   if [[ -n "$disk" ]]; then
     run_sh "sudo smartctl -H /dev/$disk 2>/dev/null | grep -iE 'result|status' || true"
   else
