@@ -436,6 +436,9 @@ machine_session()    { return 0; }   # per-user, login time; 1 = still pending
 machine_notes()      { :; }
 # Return 1 when something else manages the screen colour (T2 True Tone).
 machine_night_light_ok() { return 0; }
+# Return 0 when the machine set up the video decode drivers itself (KAIT2EN);
+# 1 = use the common gpu stage.
+machine_gpu() { return 1; }
 # Return 1, after saying why, to hold back the reboot offer or a release upgrade.
 machine_reboot_ok()  { return 0; }
 machine_release_ok() { return 0; }
@@ -808,6 +811,11 @@ intel_gpu() { grep -qiE '\bintel\b' <<<"$(gpu_lines)"; }
 
 stage_gpu() {
   step "5. GPU (VA-API hardware video decode)"
+
+  # A machine whose own tooling maintains these drivers does it instead.
+  if machine_gpu; then
+    return 0
+  fi
 
   # Hardware H.264/H.265 decode is what keeps video playback cheap on battery,
   # and Fedora ships its VA-API drivers with those codecs disabled. RPM

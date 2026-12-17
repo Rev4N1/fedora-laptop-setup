@@ -20,6 +20,7 @@
 #   machine_release_ok  warns and asks before a Fedora release upgrade
 #   machine_notes       first-run checks to try after the reboot
 #   machine_night_light_ok  leaves Night Light alone while True Tone runs
+#   machine_gpu         runs KAIT2EN's own video decode script
 #
 # Not runnable on its own: it uses the helpers of the main script.
 
@@ -192,6 +193,37 @@ machine_release_ok() {
     ok "release upgrade skipped — nothing was changed"
     return 1
   fi
+}
+
+# ------------------------------------------------------------------- gpu ---
+
+# KAIT2EN ships its own VA-API setup (RPM Fusion + intel-media-driver +
+# mesa-va-drivers-freeworld, then a vainfo check per GPU). Its maintainers
+# track the T2 hardware, so it is used instead of the common gpu stage. It
+# refreshes all dnf metadata, so it runs on the first setup and again only
+# after KAIT2EN itself changed (or when a driver went missing).
+machine_gpu() {
+  local script="$KAIT2EN_SRC/scripts/fedora/install-hardware-video-decoding.sh"
+  if [[ ! -r $script ]]; then
+    warn "KAIT2EN's video decode script not found — using the common gpu stage"
+    return 1
+  fi
+
+  local stamp="$STATE_DIR/kait2en-video.rev" rev
+  rev="$(git -c safe.directory="$KAIT2EN_SRC" -C "$KAIT2EN_SRC" rev-parse HEAD 2>/dev/null || echo unknown)"
+  if [[ "$(cat "$stamp" 2>/dev/null || true)" == "$rev" ]] \
+     && installed intel-media-driver && installed mesa-va-drivers-freeworld; then
+    ok "KAIT2EN video decode drivers in place (KAIT2EN ${rev:0:7})"
+    return 0
+  fi
+
+  log "KAIT2EN hardware video decode (scripts/fedora/install-hardware-video-decoding.sh)"
+  if run sudo bash "$script"; then
+    (( DRY_RUN )) || printf '%s\n' "$rev" >"$stamp"
+  else
+    warn "KAIT2EN's video decode script failed — see above; the next run tries again"
+  fi
+  return 0
 }
 
 # ----------------------------------------------------------- night light ---

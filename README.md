@@ -151,9 +151,11 @@ What it does differently on a T2 Mac:
   upgrades, asks before going on, and refuses under `--yes`.
 - **Night Light** is left alone while KAIT2EN's True Tone is enabled (True
   Tone switches it off and would otherwise be fought on every run).
-- **Hardware video decode** is covered by the `rpmfusion`, `gpu` and `media`
-  stages (Intel + AMD drivers), so KAIT2EN's
-  `install-hardware-video-decoding.sh` is not needed.
+- **Hardware video decode comes from KAIT2EN.** Where KAIT2EN has a
+  script for something, this script runs KAIT2EN's instead of its own, so
+  the people who maintain the T2 hardware keep it right. The `gpu` stage
+  runs KAIT2EN's `install-hardware-video-decoding.sh` on the first setup
+  and again whenever KAIT2EN has been updated.
 
 #### Manual steps on a T2 MacBook (KAIT2EN)
 
@@ -212,7 +214,7 @@ KAIT2EN install has finished both phases. Checked against the
 - [ ] **Power use in the top bar**: the *T2 Power Indicator* extension comes
       with **KaiT2en Vornehm** (GNOME theme, optional; install as your
       user from `/usr/local/src/KaiT2en-Fedora/scripts/fedora/install-vornehm.sh`).
-- [ ] **Browser video decode**: Brave/Chromium — *Use graphics acceleration
+- [ ] **Browser video decode** (the drivers come from `fedora-setup`): Brave/Chromium — *Use graphics acceleration
       when available*. Firefox — `about:config`, `media.av1.enabled = false`
       (T2 Macs cannot decode AV1 in hardware, so YouTube falls back to VP9
       or H.264).
