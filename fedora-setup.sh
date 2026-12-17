@@ -2,24 +2,26 @@
 #
 # fedora-setup.sh — set up, update and maintain Fedora GNOME with one command
 #
-# Target:  Fedora 41+ (dnf5). Written on Fedora Workstation / GNOME for a
-#          ThinkPad T14 Gen 1 AMD, but every hardware-specific step is detected
-#          first and skipped on other machines, so it also works on plain
-#          Fedora GNOME spins.
+# Target:  Fedora 41+ (dnf5), Workstation or another GNOME spin, on a laptop.
+#          This file is the common part. Hardware extras live in machines/
+#          and are loaded only on the machine they are for:
+#            machines/thinkpad.sh    ThinkPad (written on a T14 Gen 1 AMD)
+#            machines/macbook-t2.sh  T2 MacBook running KAIT2EN Fedora
+#          Anything else gets the common stages only.
 #
 # Usage:
 #   ./fedora-setup.sh                  set up a fresh install, or maintain it
 #   ./fedora-setup.sh --dry-run        show every change, make none
 #   ./fedora-setup.sh --yes            no confirmation prompt
 #   ./fedora-setup.sh --quiet          only warnings and errors
-#   ./fedora-setup.sh amd media apps   run only those stages
+#   ./fedora-setup.sh gpu media apps   run only those stages
 #   ./fedora-setup.sh --skip audio     run everything except audio
 #   ./fedora-setup.sh health           read-only health report
 #   ./fedora-setup.sh release          upgrade to the next Fedora release
 #   ./fedora-setup.sh --help           this text
 #
 # Fresh install, nothing cloned yet:
-#   bash <(curl -fsSL https://raw.githubusercontent.com/Rev4N1/fedora-thinkpad-setup/main/fedora-setup.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/Rev4N1/fedora-laptop-setup/main/fedora-setup.sh)
 #
 # Every stage checks what is already done and skips it, so the same plain run
 # both installs and maintains. Re-running updates dnf, Flatpak, firmware and
@@ -31,13 +33,13 @@
 #   update     system upgrade, fwupd refresh
 #   rpmfusion  RPM Fusion free/nonfree, AppStream data, OpenH264 repo
 #   flatpak    Flathub (full repo), drop duplicate Fedora remotes
-#   amd        AMD VA-API freeworld driver (skipped if not AMD)
+#   gpu        VA-API hardware video decode drivers for AMD and Intel GPUs
 #   media      full ffmpeg, multimedia group, GStreamer codecs
 #   apps       VS Code, Helium, Spotifast, Nuvio, Discord, archive tools
-#   audio      EasyEffects, T14 Gen 1 speaker preset, service, autoload
+#   audio      speaker profile, if the machine has one (ThinkPad T14 Gen 1)
 #   vpn        import wireguard/*.conf into NetworkManager
 #   gnome      GNOME preferences, extensions, terminal transparency
-#   laptop     tuned, TRIM, boot, firmware, fingerprint, ThinkPad extras
+#   laptop     tuned, TRIM, boot, battery, then the machine's own extras
 #   sweep      final dnf/Flatpak/GNOME extension/firmware update pass
 #   health     read-only health report
 #   cleanup    autoremove, journal, Flatpak runtimes, package cache
@@ -64,11 +66,16 @@ VERSION="3.3"
 CFG_HOSTNAME=""              # hostname to set; empty = leave it alone
 CFG_BROWSER="helium"         # default browser on first install: helium | none
 CFG_TOUCHPAD_SPEED="0.45"    # GNOME pointer speed, -1.0 (slow) .. 1.0 (fast)
-CFG_AUDIO="auto"             # speaker profile: auto (T14 Gen 1 only) | off | force
 CFG_EXTRA_PACKAGES=""        # extra dnf packages, space separated
-CFG_FPRINT_FIX="keepalive"   # fingerprint wake-up delay fix: keepalive | usb | both | off
-CFG_CARDREADER_FIX="on"      # keep the Realtek SD card reader awake so it sees cards: on | off
 REBOOT_PROMPT=1              # ask "reboot now?" when a new kernel waits: 1 | 0
+
+# ThinkPad only (machines/thinkpad.sh):
+# shellcheck disable=SC2034  # read by the machine file
+CFG_AUDIO="auto"             # speaker profile: auto (T14 Gen 1) | off | force (any ThinkPad)
+# shellcheck disable=SC2034
+CFG_FPRINT_FIX="keepalive"   # fingerprint wake-up delay fix: keepalive | usb | both | off
+# shellcheck disable=SC2034
+CFG_CARDREADER_FIX="on"      # keep the Realtek SD card reader awake so it sees cards: on | off
 
 # ------------------------------------------------------------------ state ---
 
@@ -85,7 +92,7 @@ ORIG_ARGS=("$@")
 # Stages run by a plain invocation, in order. "session" is deliberately not in
 # this list: it only makes sense after a graphical login and is scheduled by
 # the script itself when a step needs a desktop session.
-DEFAULT_STAGES=(config update rpmfusion flatpak amd media apps audio vpn gnome laptop sweep health cleanup)
+DEFAULT_STAGES=(config update rpmfusion flatpak gpu media apps audio vpn gnome laptop sweep health cleanup)
 EXTRA_STAGES=(session release)
 ALL_STAGES=("${DEFAULT_STAGES[@]}" "${EXTRA_STAGES[@]}")
 
@@ -101,7 +108,7 @@ else
   SCRIPT_DIR="$PWD"
 fi
 
-REPO_URL="https://github.com/Rev4N1/fedora-thinkpad-setup.git"
+REPO_URL="https://github.com/Rev4N1/fedora-laptop-setup.git"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/fedora-setup"
 INSTALLED_PATH="${XDG_BIN_HOME:-$HOME/.local/bin}/fedora-setup"
 FIRST_DONE="$STATE_DIR/first-setup.done"
@@ -160,6 +167,11 @@ report() {
 
 have()      { command -v "$1" >/dev/null 2>&1; }
 installed() { rpm -q "$1" >/dev/null 2>&1; }
+
+# The newest installed kernel, in uname -r form.
+newest_kernel() {
+  rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | sort -V | tail -n1 || true
+}
 
 # ask_yes PROMPT — a y/N question that still works after stdout/stderr have
 # been piped through tee. The prompt is written straight to the controlling
@@ -319,6 +331,10 @@ valid_stage() {
   return 1
 }
 
+# 'amd' was the old name of the gpu stage; keep it working in muscle memory
+# and old notes.
+stage_alias() { [[ $1 == amd ]] && printf 'gpu' || printf '%s' "$1"; }
+
 while (( $# )); do
   case "$1" in
     --dry-run|--check) DRY_RUN=1 ;;
@@ -332,6 +348,7 @@ while (( $# )); do
       [[ $# -ge 2 ]] || die "--skip needs a stage name"
       IFS=, read -r -a _skips <<<"$2"
       for _s in "${_skips[@]}"; do
+        _s="$(stage_alias "$_s")"
         valid_stage "$_s" || die "unknown stage in --skip: $_s"
         SKIP_STAGES+=("$_s")
       done
@@ -339,17 +356,20 @@ while (( $# )); do
     --skip=*)
       IFS=, read -r -a _skips <<<"${1#*=}"
       for _s in "${_skips[@]}"; do
+        _s="$(stage_alias "$_s")"
         valid_stage "$_s" || die "unknown stage in --skip: $_s"
         SKIP_STAGES+=("$_s")
       done ;;
     --) shift; while (( $# )); do
-          valid_stage "$1" || die "unknown stage: $1 (valid: ${ALL_STAGES[*]})"
-          STAGES+=("$1"); shift
+          _s="$(stage_alias "$1")"
+          valid_stage "$_s" || die "unknown stage: $1 (valid: ${ALL_STAGES[*]})"
+          STAGES+=("$_s"); shift
         done; break ;;
     -*) die "unknown flag: $1 (see --help)" ;;
     *)
-      valid_stage "$1" || die "unknown stage: $1 (valid: ${ALL_STAGES[*]})"
-      STAGES+=("$1") ;;
+      _s="$(stage_alias "$1")"
+      valid_stage "$_s" || die "unknown stage: $1 (valid: ${ALL_STAGES[*]})"
+      STAGES+=("$_s") ;;
   esac
   shift
 done
@@ -397,6 +417,62 @@ wants() {
   return 1
 }
 
+# ----------------------------------------------------------------- machine ---
+
+# Hardware extras live in machines/<name>.sh. detect_machine picks at most one
+# from the firmware (DMI) and the PCI bus, and load_machine sources it after
+# the self-update, so a pulled change to a machine file is used at once. A
+# machine file overrides the hooks below; everything else keeps these
+# defaults, which do nothing.
+MACHINE="generic"
+MACHINE_MODEL=""
+MACHINE_INSTALLONLY_LIMIT=2   # kernels kept installed: the running one + a spare
+MACHINE_AUTOREMOVE=1          # 0 = only list what 'dnf autoremove' would remove
+
+machine_preflight()  { :; }
+machine_laptop()     { ok "no extras for this machine"; }
+machine_health()     { :; }
+machine_session()    { return 0; }   # per-user, login time; 1 = still pending
+machine_notes()      { :; }
+# Return 1, after saying why, to hold back the reboot offer or a release upgrade.
+machine_reboot_ok()  { return 0; }
+machine_release_ok() { return 0; }
+
+detect_machine() {
+  local vendor product version d
+  vendor="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)"
+  product="$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)"
+  version="$(cat /sys/class/dmi/id/product_version 2>/dev/null || true)"
+
+  if contains "$version" "ThinkPad"; then
+    MACHINE=thinkpad MACHINE_MODEL="$version"
+    return 0
+  fi
+
+  # Intel Macs with a T2 chip: the T2 bridge (PCI 106b:1801, or 106b:1802 for
+  # its secure enclave) is on the bus whether or not its drivers are loaded.
+  if [[ $vendor == "Apple Inc." ]]; then
+    for d in /sys/bus/pci/devices/*; do
+      if [[ "$(cat "$d/vendor" 2>/dev/null)" == 0x106b \
+            && "$(cat "$d/device" 2>/dev/null)" == 0x180[12] ]]; then
+        MACHINE=macbook-t2 MACHINE_MODEL="$product"
+        return 0
+      fi
+    done
+  fi
+
+  MACHINE_MODEL="${vendor:+$vendor }${product:-unknown}"
+}
+
+load_machine() {
+  detect_machine
+  [[ $MACHINE == generic ]] && return 0
+  local f="$SCRIPT_DIR/machines/$MACHINE.sh"
+  [[ -r $f ]] || die "missing $f — is the checkout complete? (git -C $SCRIPT_DIR status)"
+  # shellcheck source=/dev/null
+  source "$f"
+}
+
 # --------------------------------------------------------------- preflight ---
 
 preflight() {
@@ -431,11 +507,18 @@ preflight() {
   # grep -Ei here consumes all of lspci, so there is no SIGPIPE to fight with
   # under `set -o pipefail`; the word-boundary test then runs on a here-string.
   [[ -n "$pci" ]] && gpus="$(grep -Ei 'VGA|3D controller|Display' <<<"$pci" || true)"
-  if grep -qiE '\b(amd|ati|radeon)\b' <<<"$gpus"; then
-    ok "AMD GPU detected"
+  if [[ -n "$gpus" ]]; then
+    ok "GPU: ${gpus//$'\n'/; }"
   else
-    ok "no AMD GPU found — the 'amd' stage will skip itself"
+    ok "no GPU listed by lspci — the 'gpu' stage will skip itself"
   fi
+
+  if [[ $MACHINE == generic ]]; then
+    ok "machine: $MACHINE_MODEL (no machine extras, common stages only)"
+  else
+    ok "machine: $MACHINE_MODEL (extras from machines/$MACHINE.sh)"
+  fi
+  machine_preflight
 
   have curl || die "curl not found — it is needed to fetch the GitHub-only apps."
   have flock || die "flock not found (util-linux) — needed to prevent concurrent runs."
@@ -500,7 +583,9 @@ trap on_err ERR
 # checkout first, then hand over to it. From then on everything — the script,
 # wireguard/, self-update — lives in that one directory.
 bootstrap() {
-  local dest="$HOME/fedora-thinkpad-setup"
+  local dest="$HOME/fedora-laptop-setup"
+  # Checkouts made before the repo was renamed keep their old folder name.
+  [[ -d "$HOME/fedora-thinkpad-setup/.git" ]] && dest="$HOME/fedora-thinkpad-setup"
   [[ $EUID -ne 0 ]] || die "run as your normal user, not root — the script calls sudo itself."
   step "Bootstrap"
   if (( DRY_RUN )); then
@@ -582,7 +667,7 @@ stage_config() {
 
   # dnf5's config-manager is idempotent and writes a proper [main] section,
   # unlike appending to /etc/dnf/dnf.conf by hand on every run.
-  run sudo dnf config-manager setopt max_parallel_downloads=10 installonly_limit=2
+  run sudo dnf config-manager setopt max_parallel_downloads=10 installonly_limit="$MACHINE_INSTALLONLY_LIMIT"
 
   if [[ -n "$CFG_HOSTNAME" ]]; then
     local current
@@ -617,7 +702,8 @@ stage_update() {
   # Firmware is fetched here and installed once, in the sweep stage. Laptop
   # firmware updates are the ones that actually matter — battery, charging,
   # thermals and EC bugs all ship as fwupd payloads, and Lenovo publishes
-  # ThinkPad BIOS updates to LVFS. Best-effort: some devices expose nothing.
+  # ThinkPad BIOS updates to LVFS. Best-effort: some devices expose nothing
+  # (Macs get their firmware from macOS updates, not from fwupd).
   dnf_try fwupd
   # No --force: fwupd skips a refresh that is still fresh (its own daily timer
   # usually did it), which also respects LVFS's rate limits.
@@ -706,37 +792,62 @@ stage_flatpak() {
   # No 'flatpak update' here: the sweep stage updates both scopes.
 }
 
-# --------------------------------------------------------- 5. amd graphics ---
+# ------------------------------------------------------------------ 5. gpu ---
 
-amd_gpu() {
-  local pci="" gpus=""
+# lspci's display controllers, matched on a here-string: grep -q on a live
+# pipe would SIGPIPE lspci under `set -o pipefail`.
+gpu_lines() {
+  local pci=""
   have lspci && pci="$(lspci 2>/dev/null || true)"
-  [[ -n "$pci" ]] && gpus="$(grep -Ei 'VGA|3D controller|Display' <<<"$pci" || true)"
-  grep -qiE '\b(amd|ati|radeon)\b' <<<"$gpus"
+  [[ -n "$pci" ]] && grep -Ei 'VGA|3D controller|Display' <<<"$pci" || true
 }
+amd_gpu()   { grep -qiE '\b(amd|ati|radeon)\b' <<<"$(gpu_lines)"; }
+intel_gpu() { grep -qiE '\bintel\b' <<<"$(gpu_lines)"; }
 
-stage_amd() {
-  step "5. AMD graphics (VA-API hardware video decode)"
-
-  if ! amd_gpu; then
-    ok "not an AMD GPU — skipping the VA-API freeworld driver"
-    return 0
-  fi
-
-  dnf_try vulkan-tools libva-utils
+stage_gpu() {
+  step "5. GPU (VA-API hardware video decode)"
 
   # Hardware H.264/H.265 decode is what keeps video playback cheap on battery,
-  # and Fedora's mesa ships with those codecs disabled. Fedora 41+ moved
-  # VA-API into mesa-dri-drivers, so the freeworld driver is installed
-  # alongside, not swapped in.
-  dnf_try mesa-va-drivers-freeworld
+  # and Fedora ships its VA-API drivers with those codecs disabled. RPM
+  # Fusion's builds (enabled in stage 3) put them back. A hybrid laptop
+  # (Intel + AMD, like the 16" MacBook Pro) gets both.
+  local any=0
 
-  # Deliberately omitted:
-  #   - mesa-vulkan-drivers-freeworld: only adds Vulkan Video codecs, which
-  #     nothing on a laptop desktop uses (decode goes through VA-API), and its
-  #     exact-version pin on mesa can hold back Fedora's mesa updates.
-  #   - mesa-vdpau-drivers-freeworld: VDPAU is legacy.
-  #   - VP9/AV1: Renoir's VCN 2 decodes VP9 in hardware; AV1 it cannot at all.
+  if amd_gpu; then
+    any=1
+    log "AMD"
+    # Fedora 41+ moved VA-API into mesa-dri-drivers, so the freeworld driver
+    # is installed alongside, not swapped in.
+    dnf_try mesa-va-drivers-freeworld
+    # Deliberately omitted:
+    #   - mesa-vulkan-drivers-freeworld: only adds Vulkan Video codecs, which
+    #     nothing on a laptop desktop uses (decode goes through VA-API), and
+    #     its exact-version pin on mesa can hold back Fedora's mesa updates.
+    #   - mesa-vdpau-drivers-freeworld: VDPAU is legacy.
+  fi
+
+  if intel_gpu; then
+    any=1
+    log "Intel"
+    # Fedora's libva-intel-media-driver is the codec-stripped build; RPM
+    # Fusion's intel-media-driver is the full one and replaces it. It covers
+    # Broadwell (gen 8) and newer, which is every Intel GPU on a supported
+    # laptop of this age.
+    if installed intel-media-driver; then
+      ok "intel-media-driver already installed"
+    elif installed libva-intel-media-driver; then
+      run sudo dnf swap -y libva-intel-media-driver intel-media-driver --allowerasing \
+        || warn "could not swap in intel-media-driver"
+    else
+      dnf_try intel-media-driver
+    fi
+  fi
+
+  if (( any )); then
+    dnf_try vulkan-tools libva-utils
+  else
+    ok "no AMD or Intel GPU — nothing to do"
+  fi
 }
 
 # ---------------------------------------------------------------- 6. media ---
@@ -863,274 +974,10 @@ REPO
 
 # ---------------------------------------------------------------- 8. audio ---
 
-# Impulse responses recorded from the T14 Gen 1's Windows Dolby profiles,
-# from github.com/shuhaowu/linux-thinkpad-speaker-improvements. Applied with
-# EasyEffects' convolver, they get rid of most of the tinny, hollow sound the
-# speakers have on Linux.
-SPEAKER_IRS_REPO="shuhaowu/linux-thinkpad-speaker-improvements"
-SPEAKER_IRS_MODEL="ThinkPadT14Gen1"
-SPEAKER_IRS=(DolbyMusicBalanced DolbyMovieBalanced DolbyVoiceBalanced DolbyGameBalanced)
-SPEAKER_PRESET="ThinkPad T14 Speakers"
-FLAT_PRESET="Flat (headphones)"
-
-is_t14g1() {
-  local v
-  v="$(cat /sys/class/dmi/id/product_version 2>/dev/null || true)"
-  contains "$v" "ThinkPad T14 Gen 1"
-}
-
-ee_preset_json() {
-  cat <<'JSON'
-{
-    "output": {
-        "blocklist": [],
-        "plugins_order": ["convolver#0", "limiter#0"],
-        "convolver#0": {
-            "bypass": false,
-            "input-gain": 0.0,
-            "output-gain": 0.0,
-            "kernel-name": "DolbyMusicBalanced",
-            "ir-width": 100,
-            "autogain": true
-        },
-        "limiter#0": {
-            "bypass": false,
-            "input-gain": 0.0,
-            "output-gain": 0.0,
-            "mode": "Herm Thin",
-            "oversampling": "None",
-            "dithering": "None",
-            "threshold": -1.0,
-            "attack": 5.0,
-            "release": 5.0,
-            "lookahead": 5.0,
-            "stereo-link": 100.0,
-            "gain-boost": true
-        }
-    }
-}
-JSON
-}
-
-download_irs() {
-  local data="$HOME/.local/share/easyeffects" name src
-
-  for name in "${SPEAKER_IRS[@]}"; do
-    if [[ -s "$data/irs/$name.irs" ]]; then
-      ok "$name.irs already in place"
-      continue
-    fi
-    src="https://raw.githubusercontent.com/$SPEAKER_IRS_REPO/main/$SPEAKER_IRS_MODEL/$name.irs"
-    if (( DRY_RUN )); then
-      run_sh "curl -fsSL -o '$data/irs/$name.irs' '$src'"
-    elif ! curl -fsSL --max-time 60 -o "$data/irs/$name.irs" "$src" \
-         || [[ ! -s "$data/irs/$name.irs" ]]; then
-      rm -f "$data/irs/$name.irs"
-      warn "could not download $name.irs"
-    fi
-  done
-}
-
-# Write a preset only if it does not exist yet, so tweaks made in the
-# EasyEffects UI survive maintenance runs.
-ee_write_preset() {
-  local path=$1
-  if [[ -f "$path" ]]; then
-    ok "preset exists — leaving your version alone: $(basename "$path")"
-    return 0
-  fi
-  ee_preset_json | write_file "$path"
-  (( DRY_RUN )) || ok "wrote $(basename "$path")"
-}
-
-ee_write_flat_preset() {
-  local data="$HOME/.local/share/easyeffects"
-  local path="$data/output/$FLAT_PRESET.json"
-  [[ -f "$path" ]] && return 0
-  write_file "$path" <<'JSON'
-{
-    "output": {
-        "blocklist": [],
-        "plugins_order": []
-    }
-}
-JSON
-}
-
-# Create an autoload profile: EasyEffects reads ~/.local/share/easyeffects/
-# autoload/output/<device>:<route>.json when the output device or route
-# changes, and loads the named preset for it. This is what makes switching
-# between speakers and headphones automatic — no GUI step.
-_ee_autoload_one() {
-  local data=$1 device=$2 devdesc=$3 route=$4 preset
-  local file
-  if [[ "$route" == *[Ss]peaker* || "$route" == *[Ii]nternal* ]]; then
-    preset="$SPEAKER_PRESET"
-  else
-    preset="$FLAT_PRESET"
-  fi
-  file="$data/autoload/output/${device//\//_}:${route//\//_}.json"
-  [[ -f "$file" ]] && return 0
-  write_file "$file" <<JSON
-{
-    "device": "$device",
-    "device-description": "$devdesc",
-    "device-profile": "$route",
-    "preset-name": "$preset"
-}
-JSON
-}
-
-ee_write_autoload() {
-  local data="$HOME/.local/share/easyeffects"
-  local list line name="" desc="" rest pdesc written=0
-
-  if ! have pactl; then
-    warn "pactl not found — skipping EasyEffects autoload profiles"
-    return 1
-  fi
-  if ! list="$(pactl list sinks 2>/dev/null)"; then
-    return 1
-  fi
-  [[ -n "$list" ]] || return 1
-
-  while IFS= read -r line; do
-    if [[ "$line" == 'Sink #'* ]]; then
-      name=""; desc=""
-    elif [[ "$line" == $'\t'Name:* ]]; then
-      name="${line#*Name: }"
-    elif [[ "$line" == $'\t'Description:* ]]; then
-      desc="${line#*Description: }"
-    elif [[ "$line" == $'\t\t'*": "*" (type: "* ]]; then
-      # A port line: "<port-name>: <route description> (type: ...)". The
-      # ' (type: ' test is what tells it apart from other indented keys such as
-      # the "Formats:" block, whose entries have no separator at all.
-      rest="${line#$'\t\t'}"
-      pdesc="${rest#*: }"
-      pdesc="${pdesc%% (type:*}"
-      [[ -n "$name" && -n "$pdesc" ]] || continue
-      _ee_autoload_one "$data" "$name" "$desc" "$pdesc"
-      written=$(( written + 1 ))
-    fi
-  done <<<"$list"
-
-  (( written )) || return 1
-  ok "autoload profiles ready for $written output route(s)"
-}
-
-ee_write_service() {
-  local dir="$HOME/.config/systemd/user"
-  local unit="$dir/easyeffects.service"
-  local bin
-  bin="$(command -v easyeffects 2>/dev/null || echo /usr/bin/easyeffects)"
-
-  run mkdir -p "$dir"
-  if [[ -f "$unit" ]] && ! grep -q -- '--service-mode' "$unit"; then
-    # Never overwrite a unit you wrote yourself unless it is clearly not ours.
-    ok "keeping your existing easyeffects.service"
-    return 0
-  fi
-  write_file "$unit" <<EOF
-[Unit]
-Description=EasyEffects (service mode)
-Documentation=man:easyeffects(1)
-PartOf=graphical-session.target
-After=pipewire.service wireplumber.service
-
-[Service]
-Type=simple
-ExecStart=$bin --service-mode --hide-window
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=graphical-session.target
-EOF
-}
-
-# Returns 1 when there is no desktop session yet, so the caller can queue the
-# work for the next login instead of telling the user to do it by hand.
-audio_session_start() {
-  if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
-    return 1
-  fi
-  if (( DRY_RUN )); then
-    run systemctl --user enable --now easyeffects.service
-    return 0
-  fi
-  systemctl --user daemon-reload || return 1
-  systemctl --user enable easyeffects.service || return 1
-
-  # Only start it when it is not already running: restarting on every
-  # maintenance pass would cut the audio for a moment for no reason.
-  local started=0
-  if ! systemctl --user is-active --quiet easyeffects.service; then
-    if systemctl --user start easyeffects.service; then
-      started=1
-    else
-      warn "EasyEffects service did not start — check 'systemctl --user status easyeffects'"
-      return 0
-    fi
-  fi
-
-  # A freshly started instance has no preset loaded yet. `--load-preset` is
-  # handled by the running (primary) instance over its local socket, which is
-  # exactly what a second invocation is for. Doing this only on a fresh start
-  # means maintenance runs never overwrite a preset you picked yourself.
-  if (( started )); then
-    sleep 2
-    easyeffects --load-preset "$SPEAKER_PRESET" >/dev/null 2>&1 || true
-  fi
-  return 0
-}
-
-audio_wanted() {
-  case "$CFG_AUDIO" in
-    off)   return 1 ;;
-    force) return 0 ;;
-    *)     is_t14g1 ;;
-  esac
-}
-
+# Only machines with a known speaker fix override this (machines/thinkpad.sh).
 stage_audio() {
-  step "8. Audio (EasyEffects + T14 Gen 1 speaker profile)"
-
-  if ! audio_wanted; then
-    ok "speaker profile not applied (CFG_AUDIO=$CFG_AUDIO, auto = ThinkPad T14 Gen 1 only)"
-    return 0
-  fi
-
-  dnf_install easyeffects
-
-  local data="$HOME/.local/share/easyeffects"
-  run mkdir -p "$data/irs" "$data/output" "$data/autoload/output"
-
-  log "Impulse response files"
-  download_irs
-
-  log "Output presets"
-  ee_write_preset "$data/output/$SPEAKER_PRESET.json"
-  ee_write_flat_preset
-
-  log "Service + autoload"
-  ee_write_service
-  ee_write_autoload || warn "could not read the audio devices — autoload will be retried at next login"
-
-  if ! audio_session_start; then
-    SESSION_PENDING=1
-  fi
-
-  if (( FIRST_RUN )); then
-    cat <<EOT
-
-  The speaker profile is applied automatically: EasyEffects runs as a user
-  service, loads "$SPEAKER_PRESET" for the internal speakers and a flat
-  preset for headphones/HDMI. Swap Music / Movie / Voice / Game any time in
-  the Convolver, or edit the preset in the EasyEffects window — re-runs never
-  overwrite it.
-
-EOT
-  fi
+  step "8. Audio"
+  ok "no speaker profile for this machine — PipeWire's defaults are used"
 }
 
 # ------------------------------------------------------------------ 9. vpn ---
@@ -1403,7 +1250,8 @@ stage_laptop() {
   run_sh "tuned-adm active    || true"
   run_sh "tuned-adm recommend || true"
 
-  # Report the cpufreq driver. On a ThinkPad T14 Gen 1 AMD (Renoir) this WILL
+  # Report the cpufreq driver. Intel CPUs show intel_pstate; on a ThinkPad
+  # T14 Gen 1 AMD (Renoir) it WILL
   # say 'acpi-cpufreq', not 'amd-pstate-epp': Lenovo's firmware on T14 Gen 1-3
   # AMD never exposed the ACPI _CPC object, so amd-pstate cannot bind and the
   # kernel logs "_CPC in PCC is not supported". That is a firmware limitation,
@@ -1437,232 +1285,19 @@ stage_laptop() {
   log "SSD health tool"
   dnf_try smartmontools
 
-  # --- ThinkPad-specific ---------------------------------------------------
-  local model
-  model="$(cat /sys/class/dmi/id/product_version 2>/dev/null || true)"
-  if ! contains "$model" "ThinkPad"; then
-    ok "not a ThinkPad (${model:-unknown}) — skipping ThinkPad extras"
-    return 0
-  fi
-
-  log "ThinkPad detected: $model"
-
-  local thr=/sys/class/power_supply/BAT0/charge_control_end_threshold
-  if [[ -r $thr ]]; then
+  log "Battery charge limit"
+  local thr
+  thr="$(compgen -G '/sys/class/power_supply/BAT*/charge_control_end_threshold' | head -n1 || true)"
+  if [[ -n $thr && -r $thr ]]; then
     ok "battery charge limit: $(<"$thr")%"
     if (( FIRST_RUN )); then
-      ok "to cap charging at 80% (like Lenovo Vantage's conservation mode):"
-      ok "  Settings > Power > Battery Charging > Preserve Battery Health"
-    fi
-  fi
-
-  # T14 Gen 1 AMD exposes both s2idle and deep S3, but which one is active is
-  # decided by the BIOS "Sleep State" setting (Linux = S3, Windows = s2idle).
-  # S3 uses far less battery in suspend; it cannot be changed from userspace.
-  if grep -q '\[deep\]' /sys/power/mem_sleep 2>/dev/null; then
-    ok "suspend uses deep sleep (S3)"
-  else
-    warn "suspend is not using deep sleep: $(cat /sys/power/mem_sleep 2>/dev/null || echo '?')"
-    warn "set BIOS > Config > Power > Sleep State to 'Linux' for much lower battery drain while suspended."
-  fi
-
-  log "Fingerprint reader"
-  dnf_try fprintd fprintd-pam
-  # No 'systemctl enable fprintd': the unit is static (no [Install] section)
-  # because it is D-Bus activated — it starts on demand and exits when idle.
-
-  # Enabling the PAM feature costs nothing and means the first finger you
-  # enroll is already usable for login and sudo. 'authselect current' is
-  # checked first because enable-feature is not idempotent on older releases.
-  local cur enrolled
-  cur="$(authselect current 2>/dev/null || true)"
-  if ! contains "$cur" "with-fingerprint"; then
-    run sudo authselect enable-feature with-fingerprint \
-      || warn "could not enable the fingerprint PAM feature (authselect)"
-  fi
-
-  fprint_fix
-
-  log "SD card reader"
-  cardreader_fix
-
-  enrolled="$(fprintd-list "$USER" 2>/dev/null || true)"
-  if grep -q ' - #[0-9]' <<<"$enrolled"; then
-    ok "fingerprint enrolled and enabled for login/sudo"
-  else
-    warn "no finger enrolled yet — this one needs your finger on the reader:"
-    warn "  fprintd-enroll"
-  fi
-}
-
-# fprint_fix — the reader often ignores the first touch for a few seconds.
-# Three delays stack up before the sensor is armed; a touch before that is lost:
-#   1. fprintd exits after ~30 s idle and must be D-Bus activated again.
-#   2. the Synaptics sensor (USB 06cb:*) is runtime-suspended (libfprint's
-#      hwdb enables autosuspend) and has to resume.
-#   3. fprintd opens and initialises the sensor on every Claim. Nothing
-#      short of patching libfprint removes this one.
-# CFG_FPRINT_FIX picks what to remove:
-#   keepalive  --no-timeout keeps fprintd running (fixes 1). An idle daemon
-#              does not touch the sensor, so it costs no measurable power.
-#   usb        keeps the sensor out of autosuspend (fixes 2). An awake USB
-#              device draws power all the time — tens of mW for the sensor,
-#              plus keeping its xHCI controller awake.
-# keepalive is the default: it is free. usb trades battery for a little more.
-# Files for the option that is not selected are removed, so switching the
-# setting and re-running the laptop stage is enough.
-fprint_fix() {
-  local mode=$CFG_FPRINT_FIX
-  case $mode in
-    keepalive|usb|both|off) ;;
-    *) warn "CFG_FPRINT_FIX='$mode' is not keepalive|usb|both|off — skipping"; return 0 ;;
-  esac
-
-  local dropin=/etc/systemd/system/fprintd.service.d/50-fedora-setup-no-timeout.conf
-  local rule=/etc/udev/rules.d/99-fedora-setup-fprint-no-autosuspend.rules
-  local rule_line='ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="06cb", TEST=="power/control", ATTR{power/control}="on"'
-  local resume_name=fedora-setup-fprint-resume.service
-  local resume=/etc/systemd/system/$resume_name
-  local sleep_targets="suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target"
-  local reload_units=0 reload_udev=0 reset_usb=0 keep=0
-
-  # --- keep fprintd running ---
-  # The firmware resets the sensor on resume; a kept-alive fprintd then holds a
-  # dead handle and the reader stays silent until the daemon restarts. A stock
-  # fprintd heals by exiting when idle, so keep-alive comes with a restart
-  # after every resume.
-  if [[ $mode == keepalive || $mode == both ]]; then
-    local bin help want
-    bin="$(sed -n 's/^ExecStart=\([^ ]*\).*/\1/p' /usr/lib/systemd/system/fprintd.service 2>/dev/null | head -n1)"
-    help="$([[ -x $bin ]] && "$bin" --help 2>&1 || true)"
-    want="# Managed by fedora-setup.sh (CFG_FPRINT_FIX): keep fprintd running so the
-# first fingerprint touch is not lost while the daemon starts.
-[Service]
-ExecStart=
-ExecStart=$bin --no-timeout"
-    if [[ -z $bin || ! -x $bin ]]; then
-      warn "could not find fprintd's ExecStart in fprintd.service — skipping keep-alive"
-    elif ! contains "$help" "--no-timeout"; then
-      warn "$bin --help does not list --no-timeout — skipping keep-alive"
-    elif [[ -f $dropin && "$(cat "$dropin")" == "$want" ]]; then
-      keep=1
-      ok "fprintd keep-alive already set"
-    else
-      run sudo mkdir -p "${dropin%/*}"
-      write_root_file "$dropin" <<<"$want"
-      keep=1 reload_units=1
-      ok "fprintd keep-alive set"
-    fi
-  fi
-  if (( keep )); then
-    want="# Managed by fedora-setup.sh (CFG_FPRINT_FIX): the fingerprint sensor is reset
-# on resume and a kept-alive fprintd would keep its dead handle.
-[Unit]
-Description=Restart fprintd after resume (fedora-setup)
-After=$sleep_targets
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/systemctl try-restart fprintd.service
-
-[Install]
-WantedBy=$sleep_targets"
-    if [[ ! -f $resume || "$(cat "$resume")" != "$want" ]]; then
-      write_root_file "$resume" <<<"$want"
-      reload_units=1
-      ok "fprintd restart after resume set"
+      ok "to stop charging at 80%: Settings > Power > Battery Charging > Preserve Battery Health"
     fi
   else
-    if [[ -f $dropin ]]; then
-      run sudo rm -f "$dropin"
-      reload_units=1
-      ok "fprintd keep-alive removed"
-    fi
-    if [[ -f $resume ]]; then
-      run sudo systemctl disable "$resume_name" || true
-      run sudo rm -f "$resume"
-      reload_units=1
-    fi
-  fi
-  if (( reload_units )); then
-    run sudo systemctl daemon-reload
-    # Restarts only a running fprintd; otherwise the next D-Bus start picks it up.
-    run sudo systemctl try-restart fprintd.service || true
-  fi
-  if (( keep )); then
-    local en
-    en="$(systemctl is-enabled "$resume_name" 2>/dev/null || true)"
-    [[ $en == enabled ]] || run sudo systemctl enable "$resume_name"
+    ok "this battery has no charge limit setting"
   fi
 
-  # --- keep the USB sensor powered ---
-  if [[ $mode == usb || $mode == both ]]; then
-    want="# Managed by fedora-setup.sh (CFG_FPRINT_FIX): keep the Synaptics fingerprint
-# sensor powered so it answers the first touch. Costs some battery while awake.
-$rule_line"
-    reset_usb=0
-    if [[ -f $rule && "$(cat "$rule")" == "$want" ]]; then
-      ok "fingerprint USB autosuspend already off"
-      (( reload_udev )) || return 0
-    else
-      write_root_file "$rule" <<<"$want"
-      ok "fingerprint USB autosuspend off"
-    fi
-    run sudo udevadm control --reload || true
-    run sudo udevadm trigger --subsystem-match=usb --attr-match=idVendor=06cb || true
-  else
-    if [[ -f $rule ]]; then
-      run sudo rm -f "$rule"
-      reload_udev=1 reset_usb=1
-      ok "fingerprint USB autosuspend back to default"
-    fi
-    (( reload_udev )) && { run sudo udevadm control --reload || true; }
-    # Removing the rule doesn't undo power/control; put the default back.
-    if (( reset_usb )); then
-      run_sh 'for d in /sys/bus/usb/devices/*; do [ "$(cat "$d/idVendor" 2>/dev/null)" = 06cb ] && [ -e "$d/power/control" ] && echo auto | sudo tee "$d/power/control" >/dev/null; done; true'
-    fi
-  fi
-  return 0
-}
-
-# cardreader_fix — the T14's Realtek RTS522A reader (PCI 10ec:522a, rtsx_pci)
-# goes into runtime suspend and then misses card insertions: a card stays
-# invisible until something touches the device (lspci -vv wakes it). Keeping
-# it out of runtime PM fixes that, for a little idle power. Applies to any
-# Realtek PCIe card reader (vendor 0x10ec, class 0xff0000 — not the NICs).
-cardreader_fix() {
-  local rule=/etc/udev/rules.d/99-fedora-setup-cardreader-awake.rules
-  local d found=""
-  for d in /sys/bus/pci/devices/*; do
-    [[ "$(cat "$d/vendor" 2>/dev/null)" == 0x10ec && "$(cat "$d/class" 2>/dev/null)" == 0xff0000 ]] && found=$d
-  done
-  case $CFG_CARDREADER_FIX in
-    on|off) ;;
-    *) warn "CFG_CARDREADER_FIX='$CFG_CARDREADER_FIX' is not on|off — skipping"; return 0 ;;
-  esac
-  if [[ $CFG_CARDREADER_FIX == off || -z $found ]]; then
-    [[ -z $found ]] && ok "no Realtek PCIe card reader — nothing to do"
-    if [[ -f $rule ]]; then
-      run sudo rm -f "$rule"
-      run sudo udevadm control --reload || true
-      # Removing the rule doesn't undo power/control; put the default back.
-      [[ -n $found ]] && run_sh "echo auto | sudo tee $found/power/control >/dev/null"
-      ok "card reader power management back to default"
-    fi
-    return 0
-  fi
-  local want='# Managed by fedora-setup.sh (CFG_CARDREADER_FIX): keep the Realtek card
-# reader out of runtime suspend, where it misses inserted SD cards.
-ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10ec", ATTR{class}=="0xff0000", ATTR{power/control}="on"'
-  if [[ -f $rule && "$(cat "$rule")" == "$want" ]]; then
-    ok "card reader already kept awake"
-  else
-    write_root_file "$rule" <<<"$want"
-    run sudo udevadm control --reload || true
-    ok "card reader kept awake (sees SD cards as soon as they go in)"
-  fi
-  run_sh "echo on | sudo tee $found/power/control >/dev/null"
-  return 0
+  machine_laptop
 }
 
 # -------------------------------------------------------------- 12. session ---
@@ -1731,14 +1366,11 @@ stage_session() {
   # autostart, where there is no terminal to answer a sudo prompt.
   SESSION_PENDING=0
   gnome_settings || SESSION_PENDING=1
-  if audio_wanted && installed easyeffects; then
-    ee_write_autoload || SESSION_PENDING=1
-    audio_session_start || SESSION_PENDING=1
-  fi
+  machine_session || SESSION_PENDING=1
 
   if (( SESSION_PENDING == 0 )); then
     run rm -f "$entry" "$STATE_DIR/finish-session.sh"
-    ok "desktop settings and audio profile applied"
+    ok "desktop settings applied"
   else
     warn "some desktop steps still need a session — will retry at next login"
   fi
@@ -1832,7 +1464,7 @@ stage_health() {
   log "Reboot needed?"
   local running newest
   running="$(uname -r)"
-  newest="$(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | sort -V | tail -n1 || true)"
+  newest="$(newest_kernel)"
   if [[ -n "$newest" && "$running" != "$newest" ]]; then
     issue "running kernel $running, but $newest is installed — reboot to use it."
   else
@@ -1840,9 +1472,15 @@ stage_health() {
   fi
 
   log "Battery health"
-  local bat=/sys/class/power_supply/BAT0 full design
+  # energy_* (µWh) on most laptops, charge_* (µAh) on some, Macs included.
+  local bat full="" design=""
+  bat="$(compgen -G '/sys/class/power_supply/BAT*' | head -n1 || true)"
   if [[ -r $bat/energy_full && -r $bat/energy_full_design ]]; then
     full="$(<"$bat/energy_full")"; design="$(<"$bat/energy_full_design")"
+  elif [[ -r $bat/charge_full && -r $bat/charge_full_design ]]; then
+    full="$(<"$bat/charge_full")"; design="$(<"$bat/charge_full_design")"
+  fi
+  if [[ -n $full && -n $design ]]; then
     if (( design > 0 )); then
       ok "capacity: $(( full * 100 / design ))% of design, $(cat "$bat/cycle_count" 2>/dev/null || echo '?') cycles"
     fi
@@ -1890,6 +1528,8 @@ stage_health() {
   else
     ok "no disk device found"
   fi
+
+  machine_health
 }
 
 # ------------------------------------------------------------- 15. cleanup ---
@@ -1937,7 +1577,14 @@ stage_cleanup() {
   run_sh "rpm -q kernel | sort -V || true"
 
   log "Orphaned dependencies"
-  run sudo dnf autoremove -y || warn "dnf autoremove failed"
+  if (( MACHINE_AUTOREMOVE )); then
+    run sudo dnf autoremove -y || warn "dnf autoremove failed"
+  else
+    # Machines whose drivers come from outside Fedora (KAIT2EN) only get a
+    # list: removing the wrong "unneeded" package there can cost the keyboard.
+    report "dnf repoquery --unneeded 2>/dev/null" \
+      "these would go with 'sudo dnf autoremove' — check none of them belongs to your drivers first"
+  fi
 
   log "Old RPM signing keys from previous releases"
   run_sh "sudo clean-rpm-gpg-pubkey || true"
@@ -1978,6 +1625,8 @@ stage_cleanup() {
 stage_release() {
   step "Fedora release upgrade"
 
+  machine_release_ok || return 0
+
   local cur next
   cur="$(rpm -E %fedora)"
   next=$(( cur + 1 ))
@@ -2007,14 +1656,21 @@ stage_release() {
 # ------------------------------------------------------------------- main ---
 
 need_reboot() {
-  local running newest
-  running="$(uname -r)"
-  newest="$(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | sort -V | tail -n1 || true)"
-  [[ -n "$newest" && "$running" != "$newest" ]]
+  local newest
+  newest="$(newest_kernel)"
+  [[ -n "$newest" && "$(uname -r)" != "$newest" ]]
 }
+
+REBOOT_BLOCKED=0
 
 finish() {
   step "Done"
+
+  # Asked once: a machine may refuse the reboot (and say why) when the new
+  # kernel is missing drivers it cannot boot without.
+  if need_reboot && ! machine_reboot_ok; then
+    REBOOT_BLOCKED=1
+  fi
 
   if (( HEALTH_ISSUES > 0 )); then
     warn "$HEALTH_ISSUES health issue(s) found — see the health stage above."
@@ -2036,14 +1692,13 @@ finish() {
     cat <<'EOT'
 
   Post-reboot checks (all optional, they only print information):
-    vainfo | grep -i h264        # AMD hardware decode
+    vainfo | grep -i h264        # hardware video decode
     vulkaninfo --summary         # Vulkan driver
     ffmpeg -codecs | grep 264    # full ffmpeg
-    tuned-adm active             # power profile
-    cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver   # acpi-cpufreq is expected on a T14 Gen 1
-
 EOT
-  elif need_reboot; then
+    machine_notes
+    echo
+  elif need_reboot && (( ! REBOOT_BLOCKED )); then
     ok "reboot when convenient to use the newest kernel."
   fi
 
@@ -2069,6 +1724,7 @@ main() {
   # keeps the tool itself current.
   self_update
   start_log
+  load_machine
 
   preflight
   PKGS_AT_START="$(service_pkgs)"
@@ -2077,7 +1733,7 @@ main() {
   wants update    && stage_update
   wants rpmfusion && stage_rpmfusion
   wants flatpak   && stage_flatpak
-  wants amd       && stage_amd
+  wants gpu       && stage_gpu
   wants media     && stage_media
   wants apps      && stage_apps
   wants audio     && stage_audio
@@ -2093,7 +1749,7 @@ main() {
   finish
 
   # Offer a reboot only when it is genuinely useful and a human is there.
-  if (( REBOOT_PROMPT && ! ASSUME_YES && ! DRY_RUN )) && need_reboot; then
+  if (( REBOOT_PROMPT && ! ASSUME_YES && ! DRY_RUN && ! REBOOT_BLOCKED )) && need_reboot; then
     ask_yes "Reboot now to finish the kernel/driver update? [y/N] " && run sudo systemctl reboot
   fi
 

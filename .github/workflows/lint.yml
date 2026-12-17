@@ -13,14 +13,15 @@ jobs:
 
       - name: bash syntax
         run: |
-          bash -n fedora-setup.sh
-          bash -n install-uscreen-fedora.sh
+          for f in fedora-setup.sh install-uscreen-fedora.sh machines/*.sh; do
+            bash -n "$f"
+          done
 
       - name: shellcheck
         run: |
           shellcheck --version
           shellcheck -x --severity=warning --shell=bash \
-            fedora-setup.sh install-uscreen-fedora.sh
+            fedora-setup.sh install-uscreen-fedora.sh machines/*.sh
 
       - name: no CRLF in shell scripts
         run: |

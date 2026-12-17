@@ -1,17 +1,22 @@
-# fedora-thinkpad-setup
+# fedora-laptop-setup
 
-One script that **sets up, updates and maintains** Fedora GNOME — written on a
-**ThinkPad T14 Gen 1 AMD** (Ryzen 4000 / Renoir), but every hardware-specific
-step is detected first and skipped elsewhere, so it also runs on a plain
-Fedora Workstation or GNOME spin.
+One script that **sets up, updates and maintains** Fedora GNOME on a laptop.
+A common part runs everywhere; hardware extras are kept per machine and loaded
+only on the laptop they are for:
+
+| Machine | File | Detected by |
+| --- | --- | --- |
+| ThinkPad (written on a T14 Gen 1 AMD, Ryzen 4000 / Renoir) | [`machines/thinkpad.sh`](machines/thinkpad.sh) | DMI product version contains `ThinkPad` |
+| T2 MacBook (2018–2020 Intel) running [KAIT2EN Fedora](https://kait2en.org) | [`machines/macbook-t2.sh`](machines/macbook-t2.sh) | Apple DMI vendor + the T2 bridge on PCI (`106b:1801`/`1802`) |
+| anything else | — | gets the common stages only |
 
 On a fresh install, open a terminal and paste:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Rev4N1/fedora-thinkpad-setup/main/fedora-setup.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/Rev4N1/fedora-laptop-setup/main/fedora-setup.sh)
 ```
 
-It clones this repo to `~/fedora-thinkpad-setup` (installing `git` if needed)
+It clones this repo to `~/fedora-laptop-setup` (installing `git` if needed)
 and runs from there. After that, the one command for everything is:
 
 ```bash
@@ -32,15 +37,15 @@ keeps installing security updates in between.
 | `update` | system upgrade, fwupd metadata refresh |
 | `rpmfusion` | RPM Fusion free/nonfree, AppStream data, OpenH264 repo |
 | `flatpak` | Flathub with the full catalogue (clears the stock filter) |
-| `amd` | AMD VA-API freeworld driver for hardware video decode (skipped if not AMD) |
+| `gpu` | VA-API hardware video decode drivers for AMD and Intel GPUs (both on a hybrid laptop). `amd` still works as the old name |
 | `media` | full ffmpeg, `@multimedia`, GStreamer codecs, OpenH264, Bluetooth aptX |
 | `apps` | VS Code, Helium, Spotifast, Nuvio, Discord, archive tools |
-| `audio` | EasyEffects + T14 Gen 1 Dolby speaker profile, service, autoload |
+| `audio` | the machine's speaker setup: EasyEffects + Dolby profile on a T14 Gen 1, KAIT2EN's DSP check on a T2 Mac, nothing elsewhere |
 | `vpn` | imports `wireguard/*.conf` into NetworkManager |
 | `gnome` | touchpad, Night Light, keyboard, battery %, extensions, Ptyxis |
-| `laptop` | tuned, TRIM, faster boot, firmware, fingerprint, ThinkPad extras |
+| `laptop` | tuned, TRIM, faster boot, battery charge limit, then the machine's extras |
 | `sweep` | final dnf/Flatpak/firmware pass, extensions from extensions.gnome.org |
-| `health` | health report (services, kernel, battery, disk) and a monthly btrfs scrub on AC power |
+| `health` | health report (services, kernel, battery, disk, the machine's own checks) and a monthly btrfs scrub on AC power |
 | `cleanup` | autoremove, journal, Flatpak runtimes, package cache |
 
 Optional, not part of a plain run:
@@ -63,7 +68,7 @@ fedora-setup --dry-run      # print every command, change nothing
 fedora-setup --yes          # no confirmation prompt
 fedora-setup --quiet        # warnings and errors only
 fedora-setup health         # just the health report
-fedora-setup amd media      # only those stages
+fedora-setup gpu media      # only those stages
 fedora-setup --skip vpn     # everything except vpn
 fedora-setup --help
 ```
@@ -88,11 +93,11 @@ There is no config file: the few settings live at the top of
 | `CFG_HOSTNAME` | empty | leave the hostname alone, or set one |
 | `CFG_BROWSER` | `helium` | `helium` or `none` |
 | `CFG_TOUCHPAD_SPEED` | `0.45` | `-1.0` .. `1.0` |
-| `CFG_AUDIO` | `auto` | `auto` (T14 Gen 1 only), `off`, `force` |
 | `CFG_EXTRA_PACKAGES` | empty | extra dnf packages, space separated |
-| `CFG_FPRINT_FIX` | `keepalive` | `keepalive`, `usb`, `both`, `off` (see fingerprint below) |
-| `CFG_CARDREADER_FIX` | `on` | `on`, `off`: keep the Realtek SD card reader awake, or it misses inserted cards |
 | `REBOOT_PROMPT` | `1` | ask before rebooting at the end |
+| `CFG_AUDIO` | `auto` | ThinkPad: `auto` (T14 Gen 1), `off`, `force` (any ThinkPad) |
+| `CFG_FPRINT_FIX` | `keepalive` | ThinkPad: `keepalive`, `usb`, `both`, `off` (see fingerprint below) |
+| `CFG_CARDREADER_FIX` | `on` | ThinkPad: `on`, `off`: keep the Realtek SD card reader awake, or it misses inserted cards |
 
 Edit them in this repo and push: every machine picks the change up on its
 next run through the self-update. Local edits on the laptop itself make
@@ -105,12 +110,55 @@ into NetworkManager, so they appear in the GNOME network menu. The folder and
 `*.conf` are git-ignored because the files contain private keys. The script
 warns if a tunnel file is readable by other users.
 
-## What is applied automatically
+## Machines
+
+### ThinkPad
 
 - **EasyEffects** runs as a user service. The T14 Gen 1 Dolby impulse responses
   are downloaded once, a `ThinkPad T14 Speakers` preset (convolver + limiter)
   is written, and autoload profiles pick it for the internal speakers and a
   flat preset for headphones/HDMI. No GUI steps.
+- **Fingerprint reader**: `fprintd` and the PAM feature, plus the first-touch
+  fix (`CFG_FPRINT_FIX`).
+- **SD card reader** kept out of runtime suspend (`CFG_CARDREADER_FIX`).
+- **Deep sleep** check: warns while the BIOS is on `s2idle`.
+
+### T2 MacBook (KAIT2EN)
+
+[KAIT2EN](https://kait2en.org) provides every T2 driver — keyboard, trackpad,
+audio, Wi-Fi, fans, suspend — as DKMS and patched modules on the stock Fedora
+kernel. Install KAIT2EN first; this script then runs on top of it and never
+touches what KAIT2EN owns (kernel arguments, drivers, power tuning, audio).
+What it does differently on a T2 Mac:
+
+- **Reboot guard.** After a kernel update it checks that the T2 DKMS modules
+  were built for the new kernel. If one is missing it does not offer the
+  reboot and tells you how to build it, because booting without them leaves
+  you without keyboard and trackpad.
+- **Three kernels kept** instead of two, so there is always a known-good one
+  to boot from the GRUB menu.
+- **`dnf autoremove` only lists** what it would remove, so no KAIT2EN package
+  goes by accident.
+- **No power optimizers.** Warns if TLP, powertop or LACT is installed (the
+  KAIT2EN FAQ says not to use them).
+- **No EasyEffects.** The speakers use KAIT2EN's DSP; the audio stage only
+  reports whether it is set up.
+- **KAIT2EN updates** are reported, not run: when GitHub has a newer KAIT2EN
+  the script tells you to run `kait2en-install` (no sudo) and reboot.
+- **Health**: T2 modules built for the newest kernel, `t2-fancontrol`
+  running, deep sleep active.
+- **`fedora-setup release`** warns that KAIT2EN does not document release
+  upgrades, asks before going on, and refuses under `--yes`.
+
+### Adding a machine
+
+Write `machines/<name>.sh` and teach `detect_machine` in `fedora-setup.sh` to
+recognise it. The file overrides only the hooks it needs: `stage_audio`,
+`machine_preflight`, `machine_laptop`, `machine_health`, `machine_session`,
+`machine_reboot_ok`, `machine_release_ok`, `machine_notes`, and the
+`MACHINE_INSTALLONLY_LIMIT` / `MACHINE_AUTOREMOVE` defaults.
+
+## What is applied everywhere
 - **GNOME extensions** (Dash to Dock, Blur my Shell) are installed from Fedora
   and added to `enabled-extensions`. While Fedora's Blur my Shell is older
   than v77 (v75 leaves opaque squares in the rounded corners of popups), the extensions.gnome.org build is also installed per
@@ -121,10 +169,10 @@ warns if a tunnel file is readable by other users.
 
 ## What cannot be automated
 
-Three things need a human, a finger, or the firmware setup screen. The script
+A few things need a human, a finger, or the firmware setup screen. The script
 tells you when they apply and never pretends otherwise:
 
-1. **Fingerprint enrollment** — `fprintd-enroll` needs your finger on the
+1. **Fingerprint enrollment** (ThinkPad) — `fprintd-enroll` needs your finger on the
    reader. The PAM feature (`authselect ... with-fingerprint`) is enabled for
    you, so the first finger you enroll works for login and sudo immediately.
    `CFG_FPRINT_FIX` fixes the reader ignoring the first touch for a few
@@ -133,16 +181,20 @@ tells you when they apply and never pretends otherwise:
    the sensor out of USB autosuspend (costs some battery), `both`, or `off`.
 2. **Secure Boot / DKMS** (only for the separate UScreen installer's `evdi` module) —
    enrolling the DKMS signing key needs a one-time reboot and password.
-3. **BIOS sleep state** — `BIOS > Config > Power > Sleep State: Linux` enables
+3. **BIOS sleep state** (ThinkPad) — `BIOS > Config > Power > Sleep State: Linux` enables
    deep S3 suspend on the T14 Gen 1. Firmware settings are not writable from
    Linux; the health check warns if you are on `s2idle`.
+4. **KAIT2EN itself** (T2 Mac) — installing and updating it is
+   `kait2en-install`, run by you. Touch ID, the Touch Bar and the dGPU mode
+   are set up in KAIT2EN's own apps.
 
 ## Requirements
 
 - Fedora **41 or newer** (dnf5), Workstation or another GNOME spin. Built and
   tested on Fedora Workstation / GNOME. Atomic editions (Silverblue) are refused.
 - Run as your normal user, **not** with `sudo`. The script asks for sudo itself.
-- x86_64. GPU, ThinkPad and battery steps are detected and skipped if absent.
+- x86_64. GPU, machine and battery steps are detected and skipped if absent.
+- On a T2 Mac: [KAIT2EN Fedora](https://kait2en.org) installed first.
 
 ## Extras
 
@@ -167,7 +219,9 @@ does it. A new PC package is never installed without its APK.
 | `Permission denied` on `./fedora-setup.sh` | `chmod +x fedora-setup.sh`, or run `bash fedora-setup.sh` |
 | A stage failed | the error names the stage; rerun just it, e.g. `fedora-setup media` |
 | Audio profile not active | `systemctl --user status easyeffects`, then `fedora-setup audio` |
-| `fedora-setup: command not found` | open a new terminal (`~/.local/bin` joins PATH at login), or use `~/fedora-thinkpad-setup/fedora-setup.sh` |
+| `fedora-setup: command not found` | open a new terminal (`~/.local/bin` joins PATH at login), or use `~/fedora-laptop-setup/fedora-setup.sh` |
+| T2 Mac: "do not reboot yet: these T2 drivers are not built" | `sudo dkms autoinstall -k <kernel>` (or `kait2en-install`), run `fedora-setup health`, then reboot |
+| Older checkout in `~/fedora-thinkpad-setup` | keeps working: GitHub redirects the old repo name, and the bootstrap reuses that folder |
 | Extensions absent after setup | log out and back in (Wayland cannot reload the shell live) |
 | Self-update warns | local edits or offline; `git status`, then rerun |
 | Want to see exactly what changes | `fedora-setup --dry-run` |
@@ -185,6 +239,8 @@ does it. A new PC package is never installed without its APK.
   installer sets up.
 - [RPM Fusion](https://rpmfusion.org/Howto/Multimedia) — codec and freeworld
   driver instructions.
+- [KAIT2EN Fedora](https://kait2en.org) — the T2 MacBook drivers the
+  `macbook-t2` machine file is built around.
 
 ## License
 
