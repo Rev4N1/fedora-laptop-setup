@@ -19,6 +19,7 @@
 #   machine_reboot_ok   no reboot offer while the new kernel lacks T2 drivers
 #   machine_release_ok  warns and asks before a Fedora release upgrade
 #   machine_notes       first-run checks to try after the reboot
+#   machine_night_light_ok  leaves Night Light alone while True Tone runs
 #
 # Not runnable on its own: it uses the helpers of the main script.
 
@@ -193,10 +194,26 @@ machine_release_ok() {
   fi
 }
 
+# ----------------------------------------------------------- night light ---
+
+# KAIT2EN's T2 TrueTone app turns GNOME Night Light off while its service
+# runs; switching Night Light back on every run would fight it.
+machine_night_light_ok() {
+  local state
+  state="$(systemctl --user is-enabled t2-truetone.service 2>/dev/null || true)"
+  if [[ $state == enabled ]]; then
+    ok "True Tone (KAIT2EN) manages the screen colour — Night Light left alone"
+    return 1
+  fi
+  return 0
+}
+
 # ----------------------------------------------------------------- notes ---
 
 machine_notes() {
   cat <<'EOT'
+    # and work through "Manual steps on a T2 MacBook" in the README:
+    # hybrid graphics, True Tone, Touch ID, AirShare, ...
     systemctl status t2-fancontrol   # fans (tune them in the T2 Fan Control app)
     wpctl status | grep -i dsp       # KAIT2EN's speaker DSP
     kait2en-install                  # update KAIT2EN's drivers and apps (no sudo)

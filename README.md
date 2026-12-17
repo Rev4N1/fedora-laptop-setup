@@ -149,6 +149,82 @@ What it does differently on a T2 Mac:
   running, deep sleep active.
 - **`fedora-setup release`** warns that KAIT2EN does not document release
   upgrades, asks before going on, and refuses under `--yes`.
+- **Night Light** is left alone while KAIT2EN's True Tone is enabled (True
+  Tone switches it off and would otherwise be fought on every run).
+- **Hardware video decode** is covered by the `rpmfusion`, `gpu` and `media`
+  stages (Intel + AMD drivers), so KAIT2EN's
+  `install-hardware-video-decoding.sh` is not needed.
+
+#### Manual steps on a T2 MacBook (KAIT2EN)
+
+KAIT2EN installs everything, but several of the best features stay **off
+until you turn them on**, and some need macOS or a reboot. Neither KAIT2EN
+nor this script can do them for you. Work through this list once after the
+KAIT2EN install has finished both phases. Checked against the
+[KAIT2EN documentation](https://kait2en.org/documentation.html) for a
+16-inch MacBook Pro 2019 (`MacBookPro16,1`); other models may differ.
+
+**Do these**
+
+- [ ] **Finish both installer phases.** Phase 1 → reboot → phase 2 → reboot
+      again. If the terminal never appeared, run `kait2en-install` (no sudo).
+- [ ] **Hybrid graphics** (`MacBookPro16,1`, `16,4`): open **T2 Hybrid GPU
+      Control**, enable **Hybrid graphics**, reboot. The Intel GPU then
+      drives the screen and the Radeon sleeps until an app needs it — much
+      cooler and longer battery. (Use *T2 GPU Control* only on other models.)
+- [ ] **True Tone**: open **T2 TrueTone**, press **Start** next to *Service*.
+      It keeps running after login. While it runs, GNOME Night Light,
+      automatic brightness and idle dimming are off; KAIT2EN's own *Auto
+      Brightness* extension replaces automatic brightness.
+- [ ] **Touch ID**: needs macOS. Boot macOS, enroll a finger in
+      *System Settings › Touch ID*, then reboot into Fedora. Check with
+      `fprintd-list $USER`. After a crash or a power cut, log into macOS once
+      or Touch ID stays off.
+- [ ] **Battery charge limit**: *Settings › Power › Battery Charging ›
+      Preserve Battery Health*. KAIT2EN lifts the limit now and then for a
+      full charge so the gauge stays calibrated; leave that alone.
+- [ ] **Check the speakers**: `wpctl status` should show **DSP Speakers** as
+      the active output. If it says *Apple Internal Speakers*, the DSP
+      (`t2-dsp`) is not active: rerun `kait2en-install` and reboot.
+
+**Good to have (optional)**
+
+- [ ] **AirDrop / Quick Share**: open **T2 AirShare**, switch on *Visible to
+      nearby devices*. Bluetooth must be on; the iPhone or Mac sending must
+      set AirDrop to *Everyone*. Give the Mac a unique name: trust is by
+      name only.
+- [ ] **Touch Bar**: if you said no during the install, add it from
+      **KaiT2en Update › Optional**. Reboot once after the first install.
+      Layout in `/etc/kait2en/touchbar.toml`, up to four personal keys in
+      `~/.config/kait2en-touchbar/keys.toml` (icons with `t2-dfr-creator`).
+- [ ] **Fans**: **T2 Fan Control** — switch on for a custom curve, off to
+      let the SMC run them as in macOS. The service already runs.
+- [ ] **Keyboard backlight timeout**: off after 30 s idle by default; change
+      `/etc/kait2en/kbd-backlight.toml`, then
+      `sudo systemctl restart t2-kbd-backlight`.
+- [ ] **Force Click**: **T2 Force Click** sets click firmness and what a
+      force click does.
+- [ ] **Modifier keys** (Cmd/Ctrl/Option/Fn swaps), one at a time, each
+      followed by a reboot:
+      `sudo grubby --update-kernel=ALL --args="t2hid.swap_ctrl_cmd=1"`
+      (also `t2hid.swap_fn_leftctrl=1`, `t2hid.swap_opt_cmd=1`; `0` undoes
+      it). Never set the same swap in GNOME Tweaks too: they cancel out.
+- [ ] **Power use in the top bar**: the *T2 Power Indicator* extension comes
+      with **KaiT2en Vornehm** (GNOME theme, optional; install as your
+      user from `/usr/local/src/KaiT2en-Fedora/scripts/fedora/install-vornehm.sh`).
+- [ ] **Browser video decode**: Brave/Chromium — *Use graphics acceleration
+      when available*. Firefox — `about:config`, `media.av1.enabled = false`
+      (T2 Macs cannot decode AV1 in hardware, so YouTube falls back to VP9
+      or H.264).
+
+**Leave alone**
+
+- TLP, powertop, LACT — KAIT2EN's drivers already do the power tuning.
+- **T2 Power Tune** — only with a good reason, one change at a time.
+- `/usr/local/src/KaiT2en-Fedora` — never edit it by hand.
+- macOS — keep it: Touch ID and firmware updates come from it.
+- Keep the **KAIT2EN USB stick**: `sudo kait2en-rescue` from it repairs a
+  Fedora that no longer boots.
 
 ### Adding a machine
 

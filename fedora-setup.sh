@@ -434,6 +434,8 @@ machine_laptop()     { ok "no extras for this machine"; }
 machine_health()     { :; }
 machine_session()    { return 0; }   # per-user, login time; 1 = still pending
 machine_notes()      { :; }
+# Return 1 when something else manages the screen colour (T2 True Tone).
+machine_night_light_ok() { return 0; }
 # Return 1, after saying why, to hold back the reboot offer or a release upgrade.
 machine_reboot_ok()  { return 0; }
 machine_release_ok() { return 0; }
@@ -1199,10 +1201,12 @@ gnome_settings() {
   gset org.gnome.desktop.wm.preferences button-layout 'appmenu:minimize,maximize,close'
 
   log "Night Light"
-  gset org.gnome.settings-daemon.plugins.color night-light-enabled true
-  gset org.gnome.settings-daemon.plugins.color night-light-schedule-automatic true
-  # This key is a uint32, so the type has to be stated explicitly.
-  gset org.gnome.settings-daemon.plugins.color night-light-temperature 'uint32 3700'
+  if machine_night_light_ok; then
+    gset org.gnome.settings-daemon.plugins.color night-light-enabled true
+    gset org.gnome.settings-daemon.plugins.color night-light-schedule-automatic true
+    # This key is a uint32, so the type has to be stated explicitly.
+    gset org.gnome.settings-daemon.plugins.color night-light-temperature 'uint32 3700'
+  fi
 
   log "Keyboard"
   # Repeat delay in ms before a held key starts repeating (GNOME default 500).
