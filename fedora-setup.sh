@@ -900,7 +900,9 @@ stage_media() {
   # group resolve on re-runs. Fall back to the explicit list if the group is
   # unavailable (comps data missing, or a minimal spin).
   local groups
-  groups="$(dnf group list --installed 2>/dev/null || true)"
+  # --hidden: multimedia is not a user-visible group, so a plain list never
+  # shows it and the group would be "installed" again on every run.
+  groups="$(dnf group list --installed --hidden 2>/dev/null || true)"
   if grep -qw multimedia <<<"$groups"; then
     ok "@multimedia group already installed"
   else
@@ -933,7 +935,11 @@ stage_apps() {
   step "7. Applications"
 
   log "Archive + AppImage support"
-  dnf_try p7zip p7zip-plugins unrar fuse fuse-libs
+  # Fedora 42+ replaced p7zip with 7zip, which provides the old names; check
+  # by what is provided so re-runs do not try the old packages each time.
+  local zip=(p7zip p7zip-plugins)
+  rpm -q --whatprovides p7zip p7zip-plugins >/dev/null 2>&1 && zip=()
+  dnf_try "${zip[@]}" unrar fuse fuse-libs
 
   log "Visual Studio Code"
   # Keyed on the repo file, not the package: without the repo 'dnf upgrade'
