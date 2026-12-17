@@ -39,7 +39,7 @@ keeps installing security updates in between.
 | `flatpak` | Flathub with the full catalogue (clears the stock filter) |
 | `gpu` | VA-API hardware video decode drivers for AMD and Intel GPUs (both on a hybrid laptop). `amd` still works as the old name |
 | `media` | full ffmpeg, `@multimedia`, GStreamer codecs, OpenH264, Bluetooth aptX |
-| `apps` | VS Code, Helium, Spotifast, Nuvio, Discord, archive tools |
+| `apps` | VS Code, Helium, Spotifast, Nuvio, Discord, archive tools, Gear Lever (AppImages) |
 | `audio` | the machine's speaker setup: EasyEffects + Dolby profile on a T14 Gen 1, KAIT2EN's DSP check on a T2 Mac, nothing elsewhere |
 | `vpn` | imports `wireguard/*.conf` into NetworkManager |
 | `gnome` | touchpad, Night Light, keyboard, battery %, extensions, Ptyxis |

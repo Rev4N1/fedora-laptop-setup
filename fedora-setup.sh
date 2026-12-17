@@ -940,6 +940,9 @@ stage_apps() {
   local zip=(p7zip p7zip-plugins)
   rpm -q --whatprovides p7zip p7zip-plugins >/dev/null 2>&1 && zip=()
   dnf_try "${zip[@]}" unrar fuse fuse-libs
+  # Gear Lever opens AppImages on a double-click (a download is not
+  # executable), and can add them to the app grid and keep them updated.
+  flatpak_install it.mijorus.gearlever
 
   log "Visual Studio Code"
   # Keyed on the repo file, not the package: without the repo 'dnf upgrade'
