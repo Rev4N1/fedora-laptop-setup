@@ -1182,6 +1182,15 @@ stage_gnome() {
     gnome-shell-extension-dash-to-dock \
     gnome-shell-extension-blur-my-shell
 
+  # gnome-shell-extension-common recommends GNOME's Extensions app, which only
+  # does part of what Extension Manager does: drop it when it came in that
+  # way, so there is one extensions app. One installed on purpose stays.
+  local ext_reason
+  ext_reason="$(dnf repoquery --installed --qf '%{reason}' gnome-extensions-app 2>/dev/null || true)"
+  if [[ $ext_reason == "Weak Dependency" ]]; then
+    run sudo dnf remove -y gnome-extensions-app
+  fi
+
   # Fedora packages Blur my Shell 75, whose dynamic blur needs the separate
   # gnome-rounded-blur library for rounded corners; without it popups such as
   # Quick Settings get opaque square blocks in their corners. 77+ draws the

@@ -240,7 +240,9 @@ recognise it. The file overrides only the hooks it needs: `stage_audio`,
 - **GNOME extensions** (Dash to Dock, Blur my Shell) are installed from Fedora
   and added to `enabled-extensions`. While Fedora's Blur my Shell is older
   than v77 (v75 leaves opaque squares in the rounded corners of popups), the extensions.gnome.org build is also installed per
-  user and takes precedence.
+  user and takes precedence. Extension Manager (Flatpak) is the one
+  extensions app: GNOME's Extensions app, which Fedora pulls in as a
+  recommended package, is removed unless you installed it yourself.
 - **Desktop-only work** (GNOME keys, extension activation, starting the audio
   service) is queued in `~/.config/autostart` when the script runs without a
   session — e.g. over SSH or from a TTY — and applied once at your next login.
