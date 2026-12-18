@@ -14,6 +14,7 @@
 #   ./fedora-setup.sh --dry-run        show every change, make none
 #   ./fedora-setup.sh --yes            no confirmation prompt
 #   ./fedora-setup.sh --quiet          only warnings and errors
+#   ./fedora-setup.sh --reapply-settings  set every preference again, over yours
 #   ./fedora-setup.sh gpu media apps   run only those stages
 #   ./fedora-setup.sh --skip audio     run everything except audio
 #   ./fedora-setup.sh health           read-only health report
@@ -25,8 +26,10 @@
 #
 # Every stage checks what is already done and skips it, so the same plain run
 # both installs and maintains. Re-running updates dnf, Flatpak, firmware and
-# the GitHub-only apps, puts back drifted settings, checks the machine, and
-# cleans up. It also updates itself from git before doing anything.
+# the GitHub-only apps, checks the machine, and cleans up. Preferences are set
+# on the first install only, so a re-run never changes your own choices;
+# --reapply-settings sets them all again. It also updates itself from git
+# before doing anything.
 #
 # Stages:
 #   config     dnf tuning, optional hostname, install `fedora-setup` in ~/.local/bin
@@ -84,6 +87,7 @@ ASSUME_YES=0
 QUIET=0
 SELF_UPDATE=1
 NO_REBOOT=0
+FORCE_SETTINGS=0
 
 STAGES=()
 SKIP_STAGES=()
@@ -114,6 +118,15 @@ INSTALLED_PATH="${XDG_BIN_HOME:-$HOME/.local/bin}/fedora-setup"
 FIRST_DONE="$STATE_DIR/first-setup.done"
 FIRST_RUN=1
 [[ -f "$FIRST_DONE" ]] && FIRST_RUN=0
+# Preferences (GNOME, hostname, login, audio routing) are set on the first
+# install only: re-runs install and update software but never change a
+# setting someone may have picked since. When the first run has no desktop
+# session, this marker carries "first install" over to the login run that
+# applies the desktop preferences.
+SETTINGS_PENDING="$STATE_DIR/first-settings.pending"
+fresh_install() {
+  (( FIRST_RUN || FORCE_SETTINGS )) || [[ -f "$SETTINGS_PENDING" ]]
+}
 
 # Set when a stage could not do its desktop-only work (no session bus), so the
 # script can queue a one-shot autostart entry instead of asking you to do it.
@@ -233,18 +246,6 @@ gset() {
     return 0
   fi
   run gsettings set "$1" "$2" "$3"
-}
-
-# gset_once SCHEMA KEY VALUE — like gset, but only while the key still has
-# its default (nothing stored in dconf), so a value you later change in the
-# app's own preferences is kept on re-runs.
-gset_once() {
-  local path="/${1//./\/}/$2"
-  if [[ -n "$(dconf read "$path" 2>/dev/null || true)" ]]; then
-    ok "$1 $2 already set — kept"
-    return 0
-  fi
-  gset "$@"
 }
 
 # Install only what is missing, so re-runs stay quiet and fast.
@@ -376,6 +377,7 @@ while (( $# )); do
     -q|--quiet)        QUIET=1 ;;
     --no-self-update)  SELF_UPDATE=0 ;;
     --no-reboot)       NO_REBOOT=1 ;;
+    --reapply-settings) FORCE_SETTINGS=1 ;;
     -h|--help)         usage; exit 0 ;;
     -V|--version)      printf 'fedora-setup %s\n' "$VERSION"; exit 0 ;;
     --skip)
@@ -708,7 +710,9 @@ stage_config() {
   # unlike appending to /etc/dnf/dnf.conf by hand on every run.
   run sudo dnf config-manager setopt max_parallel_downloads=10 installonly_limit="$MACHINE_INSTALLONLY_LIMIT"
 
-  if [[ -n "$CFG_HOSTNAME" ]]; then
+  if ! fresh_install; then
+    ok "hostname left alone (only set on the first install)"
+  elif [[ -n "$CFG_HOSTNAME" ]]; then
     local current
     current="$(hostnamectl --static 2>/dev/null || true)"
     if [[ "$current" == "$CFG_HOSTNAME" ]]; then
@@ -985,8 +989,6 @@ REPO
   # Official COPR from imput (the Helium devs). Helium deliberately ships no
   # Flatpak — Chromium's sandbox cannot work inside one. Being a dnf repo,
   # it updates with every 'dnf upgrade' from here on.
-  local helium_was_installed=0
-  installed helium-bin && helium_was_installed=1
   if repo_enabled 'imput:helium'; then
     ok "Helium COPR already enabled"
   else
@@ -994,9 +996,9 @@ REPO
   fi
   dnf_try helium-bin
 
-  # Make it the default browser — only on first install, so a later choice of
-  # yours is never overridden by a maintenance run.
-  if (( ! helium_was_installed )); then
+  # Make it the default browser — only on first install (or with
+  # --reapply-settings), so a later choice of yours is never overridden.
+  if fresh_install; then
     case "$CFG_BROWSER" in
       helium)
         run_sh 'if command -v xdg-settings >/dev/null 2>&1 && [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
@@ -1247,6 +1249,10 @@ EOT
 gnome_settings() {
   [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]] || return 1
   have gsettings || return 1
+  if ! fresh_install; then
+    ok "existing install — GNOME preferences left as they are"
+    return 0
+  fi
 
   local schemas
   schemas="$(gsettings list-schemas 2>/dev/null || true)"
@@ -1284,8 +1290,8 @@ gnome_settings() {
     gnome_extension_enable caffeine@patapon.info
     # Caffeine keeps the screen awake while media plays, not for every
     # fullscreen app (its defaults are the other way round).
-    gset_once org.gnome.shell.extensions.caffeine enable-fullscreen false
-    gset_once org.gnome.shell.extensions.caffeine enable-mpris true
+    gset org.gnome.shell.extensions.caffeine enable-fullscreen false
+    gset org.gnome.shell.extensions.caffeine enable-mpris true
     # System tray: GNOME has none, so apps such as Discord would only show
     # under Background Apps in Quick Settings.
     gnome_extension_enable appindicatorsupport@rgcjonas.gmail.com
@@ -1399,6 +1405,7 @@ schedule_session_finalize() {
   local entry="$HOME/.config/autostart/fedora-setup-session.desktop"
 
   mkdir -p "$STATE_DIR" "$(dirname "$entry")"
+  (( ! FIRST_RUN && ! FORCE_SETTINGS )) || : >"$SETTINGS_PENDING"
   cat >"$wrapper" <<EOF
 #!/usr/bin/env bash
 # Written by fedora-setup.sh — applies the desktop-only steps once, then goes away.
@@ -1443,7 +1450,7 @@ stage_session() {
   machine_session || SESSION_PENDING=1
 
   if (( SESSION_PENDING == 0 )); then
-    run rm -f "$entry" "$STATE_DIR/finish-session.sh"
+    run rm -f "$entry" "$STATE_DIR/finish-session.sh" "$SETTINGS_PENDING"
     ok "desktop settings applied"
   else
     warn "some desktop steps still need a session — will retry at next login"

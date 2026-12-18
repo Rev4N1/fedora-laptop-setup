@@ -90,7 +90,7 @@ download_irs() {
 # EasyEffects UI survive maintenance runs.
 ee_write_preset() {
   local path=$1
-  if [[ -f "$path" ]]; then
+  if [[ -f "$path" ]] && (( ! FORCE_SETTINGS )); then
     ok "preset exists — leaving your version alone: $(basename "$path")"
     return 0
   fi
@@ -101,7 +101,7 @@ ee_write_preset() {
 ee_write_flat_preset() {
   local data="$HOME/.local/share/easyeffects"
   local path="$data/output/$FLAT_PRESET.json"
-  [[ -f "$path" ]] && return 0
+  [[ -f "$path" ]] && (( ! FORCE_SETTINGS )) && return 0
   write_file "$path" <<'JSON'
 {
     "output": {
@@ -125,7 +125,7 @@ _ee_autoload_one() {
     preset="$FLAT_PRESET"
   fi
   file="$data/autoload/output/${device//\//_}:${route//\//_}.json"
-  [[ -f "$file" ]] && return 0
+  [[ -f "$file" ]] && (( ! FORCE_SETTINGS )) && return 0
   write_file "$file" <<JSON
 {
     "device": "$device",
@@ -180,7 +180,7 @@ ee_write_service() {
   bin="$(command -v easyeffects 2>/dev/null || echo /usr/bin/easyeffects)"
 
   run mkdir -p "$dir"
-  if [[ -f "$unit" ]] && ! grep -q -- '--service-mode' "$unit"; then
+  if [[ -f "$unit" ]] && (( ! FORCE_SETTINGS )) && ! grep -q -- '--service-mode' "$unit"; then
     # Never overwrite a unit you wrote yourself unless it is clearly not ours.
     ok "keeping your existing easyeffects.service"
     return 0
@@ -268,6 +268,10 @@ stage_audio() {
   ee_write_flat_preset
 
   log "Service + autoload"
+  if ! fresh_install; then
+    ok "existing install — EasyEffects service and routing left as they are"
+    return 0
+  fi
   ee_write_service
   ee_write_autoload || warn "could not read the audio devices — autoload will be retried at next login"
 
@@ -313,7 +317,7 @@ machine_laptop() {
   # checked first because enable-feature is not idempotent on older releases.
   local cur enrolled
   cur="$(authselect current 2>/dev/null || true)"
-  if ! contains "$cur" "with-fingerprint"; then
+  if fresh_install && ! contains "$cur" "with-fingerprint"; then
     run sudo authselect enable-feature with-fingerprint \
       || warn "could not enable the fingerprint PAM feature (authselect)"
   fi
@@ -508,6 +512,7 @@ ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10ec", ATTR{class}=="0xff
 # Returns 1 when it still needs a desktop session.
 machine_session() {
   audio_wanted && installed easyeffects || return 0
+  fresh_install || return 0
   ee_write_autoload || return 1
   audio_session_start || return 1
 }

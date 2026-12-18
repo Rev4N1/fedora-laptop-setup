@@ -24,8 +24,9 @@ fedora-setup
 ```
 
 That is the whole workflow. The same command on a fresh install sets the
-machine up; later it updates everything, puts back any setting that drifted,
-checks the machine's health and cleans up. It also updates *itself* from git
+machine up; later it updates everything, checks the machine's health and
+cleans up. Preferences are set on the first install only, so later runs
+never change a setting you picked yourself (see below). It also updates *itself* from git
 before it starts. Run it whenever you like — monthly is plenty; GNOME Software
 keeps installing security updates in between.
 
@@ -70,6 +71,7 @@ fedora-setup --quiet        # warnings and errors only
 fedora-setup health         # just the health report
 fedora-setup gpu media      # only those stages
 fedora-setup --skip vpn     # everything except vpn
+fedora-setup --reapply-settings   # set every preference again, over yours
 fedora-setup --help
 ```
 
@@ -78,6 +80,16 @@ the command works from any directory and still finds your `wireguard/`
 folder. Each run first does
 `git pull --ff-only` on the checkout; disable that with `--no-self-update`.
 (`./fedora-setup.sh` inside the checkout is the same thing.)
+
+**Settings are applied once.** GNOME preferences (touchpad, keyboard,
+Night Light, button layout, enabled extensions, Caffeine, terminal
+transparency), the default browser, the hostname, and on the ThinkPad the
+fingerprint login and the EasyEffects service and routing are set on the
+first install only. Re-runs still install, update and repair software, but
+leave every setting as it is now, so nobody's own choices get undone. If
+the configuration got messed up and you want the script's settings back,
+run `fedora-setup --reapply-settings`: it sets all of them again on top of
+what is there, ThinkPad EasyEffects presets included.
 
 Every real run is logged to `~/.local/state/fedora-setup/logs/` (last 20 kept),
 and a lock prevents two runs overlapping. Runs need your sudo password, so
@@ -242,7 +254,7 @@ recognise it. The file overrides only the hooks it needs: `stage_audio`,
   than v77 (v75 leaves opaque squares in the rounded corners of popups), the extensions.gnome.org build is also installed per
   user and takes precedence. Caffeine keeps the screen on while you switch
   it on in Quick Settings, or while an app plays media (not for every
-  fullscreen app); that is set once, so changes in its preferences stay. Apps open before the tray was enabled need a
+  fullscreen app). Apps open before the tray was enabled need a
   full restart to show their icon. Extension Manager (Flatpak) is the one
   extensions app: GNOME's Extensions app, which Fedora pulls in as a
   recommended package, is removed unless you installed it yourself.
@@ -308,6 +320,7 @@ does it. A new PC package is never installed without its APK.
 | Extensions absent after setup | log out and back in (Wayland cannot reload the shell live) |
 | Self-update warns | local edits or offline; `git status`, then rerun |
 | Want to see exactly what changes | `fedora-setup --dry-run` |
+| Settings messed up, want the script's back | `fedora-setup --reapply-settings` |
 
 ## Credits
 
