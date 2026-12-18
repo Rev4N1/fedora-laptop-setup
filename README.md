@@ -240,8 +240,9 @@ recognise it. The file overrides only the hooks it needs: `stage_audio`,
 - **GNOME extensions** (Dash to Dock, Blur my Shell, Caffeine, AppIndicator for a system tray) are installed from Fedora
   and added to `enabled-extensions`. While Fedora's Blur my Shell is older
   than v77 (v75 leaves opaque squares in the rounded corners of popups), the extensions.gnome.org build is also installed per
-  user and takes precedence. Caffeine only keeps the screen on while you
-  switch it on in Quick Settings. Apps open before the tray was enabled need a
+  user and takes precedence. Caffeine keeps the screen on while you switch
+  it on in Quick Settings, or while an app plays media (not for every
+  fullscreen app); that is set once, so changes in its preferences stay. Apps open before the tray was enabled need a
   full restart to show their icon. Extension Manager (Flatpak) is the one
   extensions app: GNOME's Extensions app, which Fedora pulls in as a
   recommended package, is removed unless you installed it yourself.

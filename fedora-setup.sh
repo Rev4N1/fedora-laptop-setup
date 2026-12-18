@@ -235,6 +235,18 @@ gset() {
   run gsettings set "$1" "$2" "$3"
 }
 
+# gset_once SCHEMA KEY VALUE — like gset, but only while the key still has
+# its default (nothing stored in dconf), so a value you later change in the
+# app's own preferences is kept on re-runs.
+gset_once() {
+  local path="/${1//./\/}/$2"
+  if [[ -n "$(dconf read "$path" 2>/dev/null || true)" ]]; then
+    ok "$1 $2 already set — kept"
+    return 0
+  fi
+  gset "$@"
+}
+
 # Install only what is missing, so re-runs stay quiet and fast.
 dnf_install() {
   local missing=() present=() p
@@ -1270,6 +1282,10 @@ gnome_settings() {
     gnome_extension_enable dash-to-dock@micxgx.gmail.com
     gnome_extension_enable blur-my-shell@aunetx
     gnome_extension_enable caffeine@patapon.info
+    # Caffeine keeps the screen awake while media plays, not for every
+    # fullscreen app (its defaults are the other way round).
+    gset_once org.gnome.shell.extensions.caffeine enable-fullscreen false
+    gset_once org.gnome.shell.extensions.caffeine enable-mpris true
     # System tray: GNOME has none, so apps such as Discord would only show
     # under Background Apps in Quick Settings.
     gnome_extension_enable appindicatorsupport@rgcjonas.gmail.com
