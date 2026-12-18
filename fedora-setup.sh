@@ -1177,14 +1177,15 @@ stage_gnome() {
   dnf_try gnome-tweaks
   flatpak_install com.mattjakeman.ExtensionManager
 
-  log "Extensions: Dash to Dock + Blur my Shell + Caffeine"
+  log "Extensions: Dash to Dock + Blur my Shell + Caffeine + AppIndicator"
   # All are packaged by Fedora, so use those rather than
   # extensions.gnome.org: they are built against the shell Fedora ships, and
   # update with the system instead of breaking on a shell upgrade.
   dnf_try \
     gnome-shell-extension-dash-to-dock \
     gnome-shell-extension-blur-my-shell \
-    gnome-shell-extension-caffeine
+    gnome-shell-extension-caffeine \
+    gnome-shell-extension-appindicator
 
   # gnome-shell-extension-common recommends GNOME's Extensions app, which only
   # does part of what Extension Manager does: drop it when it came in that
@@ -1269,6 +1270,9 @@ gnome_settings() {
     gnome_extension_enable dash-to-dock@micxgx.gmail.com
     gnome_extension_enable blur-my-shell@aunetx
     gnome_extension_enable caffeine@patapon.info
+    # System tray: GNOME has none, so apps such as Discord would only show
+    # under Background Apps in Quick Settings.
+    gnome_extension_enable appindicatorsupport@rgcjonas.gmail.com
   fi
 
   # Ptyxis is the default GNOME terminal since F41. The widely-copied
