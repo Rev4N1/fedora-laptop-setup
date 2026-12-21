@@ -512,7 +512,6 @@ ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10ec", ATTR{class}=="0xff
 # Returns 1 when it still needs a desktop session.
 machine_session() {
   audio_wanted && installed easyeffects || return 0
-  fresh_install || return 0
   ee_write_autoload || return 1
   audio_session_start || return 1
 }

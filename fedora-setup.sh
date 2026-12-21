@@ -1232,6 +1232,8 @@ stage_gnome() {
   if ! gnome_settings; then
     ok "no desktop session — GNOME preferences queued for your next login"
     SESSION_PENDING=1
+    run mkdir -p "$STATE_DIR"
+    run touch "$SETTINGS_PENDING"
   fi
 
   (( FIRST_RUN )) || return 0
@@ -1247,12 +1249,12 @@ EOT
 # the login-time 'session' stage can run it on its own. Returns 1 without a
 # session so the caller can queue it.
 gnome_settings() {
-  [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]] || return 1
-  have gsettings || return 1
   if ! fresh_install; then
     ok "existing install — GNOME preferences left as they are"
     return 0
   fi
+  [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]] || return 1
+  have gsettings || return 1
 
   local schemas
   schemas="$(gsettings list-schemas 2>/dev/null || true)"
@@ -1405,7 +1407,6 @@ schedule_session_finalize() {
   local entry="$HOME/.config/autostart/fedora-setup-session.desktop"
 
   mkdir -p "$STATE_DIR" "$(dirname "$entry")"
-  (( ! FIRST_RUN && ! FORCE_SETTINGS )) || : >"$SETTINGS_PENDING"
   cat >"$wrapper" <<EOF
 #!/usr/bin/env bash
 # Written by fedora-setup.sh — applies the desktop-only steps once, then goes away.
@@ -1434,7 +1435,7 @@ stage_session() {
 
   if not_gnome; then
     ok "desktop is ${XDG_CURRENT_DESKTOP}, not GNOME — nothing to finalise"
-    run rm -f "$entry"
+    run rm -f "$entry" "$SETTINGS_PENDING"
     return 0
   fi
 
@@ -1446,11 +1447,17 @@ stage_session() {
   # Only the per-user halves of the gnome and audio stages: this runs from
   # autostart, where there is no terminal to answer a sudo prompt.
   SESSION_PENDING=0
-  gnome_settings || SESSION_PENDING=1
+  # The marker goes as soon as the preferences are in, so an audio retry at a
+  # later login does not set them again.
+  if gnome_settings; then
+    run rm -f "$SETTINGS_PENDING"
+  else
+    SESSION_PENDING=1
+  fi
   machine_session || SESSION_PENDING=1
 
   if (( SESSION_PENDING == 0 )); then
-    run rm -f "$entry" "$STATE_DIR/finish-session.sh" "$SETTINGS_PENDING"
+    run rm -f "$entry" "$STATE_DIR/finish-session.sh"
     ok "desktop settings applied"
   else
     warn "some desktop steps still need a session — will retry at next login"
