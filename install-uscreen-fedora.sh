@@ -31,8 +31,8 @@ GET_APK=1
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --tag)    TAG="$2"; shift 2 ;;
-        --evdi)   EVDI_TAG="$2"; shift 2 ;;
+        --tag)    [[ $# -ge 2 ]] || { echo "--tag requires a value" >&2; exit 1; }; TAG="$2"; shift 2 ;;
+        --evdi)   [[ $# -ge 2 ]] || { echo "--evdi requires a value" >&2; exit 1; }; EVDI_TAG="$2"; shift 2 ;;
         --no-apk) GET_APK=0; shift ;;
         -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
@@ -109,8 +109,8 @@ fi
 # ---------- 3. evdi kernel module ----------
 if [[ -z "$EVDI_TAG" ]]; then
     # Newer kernels regularly need a newer evdi, so default to the latest.
-    EVDI_TAG="$(curl -fsSL https://api.github.com/repos/DisplayLink/evdi/releases/latest 2>/dev/null \
-                | grep -m1 '"tag_name"' | cut -d'"' -f4 || true)"
+    EVDI_REL="$(curl -fsSL https://api.github.com/repos/DisplayLink/evdi/releases/latest 2>/dev/null || true)"
+    EVDI_TAG="$(grep -m1 '"tag_name"' <<<"$EVDI_REL" | cut -d'"' -f4 || true)"
     [[ "$EVDI_TAG" == v* ]] || { warn "Could not look up the latest evdi; using $EVDI_FALLBACK."; EVDI_TAG="$EVDI_FALLBACK"; }
 fi
 
@@ -255,7 +255,7 @@ write_if_diff /etc/modules-load.d/uscreen.conf $'evdi\nuinput'
 if [[ ! -e /etc/udev/rules.d/60-uscreen-uinput.rules && ! -e /usr/lib/udev/rules.d/60-uscreen-uinput.rules ]]; then
     write_if_diff /etc/udev/rules.d/60-uscreen-uinput.rules \
         'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"'
-    sudo udevadm control --reload-rules && sudo udevadm trigger || true
+    sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput || true
 fi
 sudo modprobe uinput 2>/dev/null || true
 [[ $EVDI_CHANGED -eq 0 ]] && echo "Already configured."
@@ -431,7 +431,7 @@ if [[ $UPDATED -eq 1 || $EVDI_CHANGED -eq 1 ]]; then
     systemctl --user enable uscreen && systemctl --user restart uscreen \
       || warn "Service failed to start — run 'uscreen doctor'."
     # udev rule for /dev/uinput needs a reload/re-login to apply
-    sudo udevadm control --reload-rules && sudo udevadm trigger || true
+    sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput || true
 else
     systemctl --user enable --now uscreen || warn "Service failed to start — run 'uscreen doctor'."
 fi

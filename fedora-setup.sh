@@ -230,14 +230,18 @@ write_root_file() {
 
 # gset SCHEMA KEY VALUE — a GNOME preference for the *current user*.
 # Never call this under sudo: it would write to root's dconf, not yours.
+GSETTINGS_SCHEMAS=""
+GSETTINGS_SCHEMAS_READ=0
 gset() {
   if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
     warn "no session bus — skipping GNOME setting: $1 $2"
     return 0
   fi
-  local schemas
-  schemas="$(gsettings list-schemas 2>/dev/null || true)"
-  if ! grep -qx "$1" <<<"$schemas"; then
+  if (( ! GSETTINGS_SCHEMAS_READ )); then
+    GSETTINGS_SCHEMAS="$(gsettings list-schemas 2>/dev/null || true)"
+    GSETTINGS_SCHEMAS_READ=1
+  fi
+  if ! grep -qx "$1" <<<"$GSETTINGS_SCHEMAS"; then
     ok "schema $1 not on this system, skipping $2"
     return 0
   fi
@@ -280,7 +284,18 @@ dnf_keep() {
     grep -qxF -- "$p" <<<"$UNNEEDED" && keep+=("$p")
   done
   (( ${#keep[@]} )) || return 0
-  run sudo dnf mark user "${keep[@]}" || warn "could not mark as wanted: ${keep[*]}"
+  run sudo dnf mark user "${keep[@]}" || { warn "could not mark as wanted: ${keep[*]}"; return 0; }
+  # Drop newly marked packages from the cached list so another stage asking
+  # for the same package (e.g. libva-utils) does not mark it twice.
+  if (( ! DRY_RUN )); then
+    local remaining="" line
+    while IFS= read -r line; do
+      [[ -n $line ]] || continue
+      for p in "${keep[@]}"; do [[ $line == "$p" ]] && continue 2; done
+      remaining+="$line"$'\n'
+    done <<<"$UNNEEDED"
+    UNNEEDED="$remaining"
+  fi
 }
 
 # Same, but a failure is a warning: one unavailable optional package must not
@@ -303,12 +318,18 @@ flatpak_installed() {
 }
 
 flatpak_install() {
-  local missing=() p
+  local missing=() p scope=""
   for p in "$@"; do
     flatpak_installed "$p" || missing+=("$p")
   done
   if (( ${#missing[@]} == 0 )); then
     ok "flatpaks already installed: $*"
+    return 0
+  fi
+  scope="$(flatpak_remote_scope flathub || true)"
+  if [[ $scope == user ]]; then
+    run flatpak install -y --noninteractive --user flathub "${missing[@]}" \
+      || warn "could not install Flatpaks: ${missing[*]}"
     return 0
   fi
   run sudo flatpak install -y --noninteractive --system flathub "${missing[@]}" \
@@ -322,8 +343,22 @@ flatpak_install() {
 # tag is remembered, so re-runs skip the download unless a newer release is out.
 gh_rpm() {
   local pkg="$1" repo="$2" pattern="$3" prefix="${4:-$1}"
-  local stamp="$STATE_DIR/$pkg.tag" json tag url namelist
+  local stamp="$STATE_DIR/$pkg.tag" json tag url namelist cached_tag="" latest_url=""
   local -a dnf_args=()
+
+  # Lower-cased: upstream RPM names do not always match the repo's casing.
+  namelist="$(rpm -qa --qf '%{NAME}\n' 2>/dev/null || true)"
+  cached_tag="$(cat "$stamp" 2>/dev/null || true)"
+  if [[ -n "$cached_tag" ]] && grep -qiE "^${prefix}" <<<"$namelist"; then
+    # Check the HTML redirect first: unlike api.github.com (60 req/hr), it is
+    # not rate-limited and lets up-to-date maintenance runs skip the API call.
+    latest_url="$(curl -fsSIL --max-time 15 -o /dev/null -w '%{url_effective}' \
+      "https://github.com/$repo/releases/latest" 2>/dev/null || true)"
+    if [[ "$latest_url" == *"/releases/tag/$cached_tag" ]]; then
+      ok "$pkg $cached_tag is current"
+      return 0
+    fi
+  fi
 
   if ! json="$(curl -fsSL --max-time 30 "https://api.github.com/repos/$repo/releases/latest")"; then
     warn "could not reach GitHub for $pkg — skipping (try again later)"
@@ -336,9 +371,7 @@ gh_rpm() {
     return 0
   fi
 
-  # Lower-cased: upstream RPM names do not always match the repo's casing.
-  namelist="$(rpm -qa --qf '%{NAME}\n' 2>/dev/null || true)"
-  if [[ ${namelist,,} == *"${prefix,,}"* && "$(cat "$stamp" 2>/dev/null || true)" == "$tag" ]]; then
+  if [[ -n "$tag" && "$cached_tag" == "$tag" ]] && grep -qiE "^${prefix}" <<<"$namelist"; then
     ok "$pkg $tag is current"
     return 0
   fi
@@ -865,8 +898,15 @@ stage_gpu() {
     any=1
     log "AMD"
     # Fedora 41+ moved VA-API into mesa-dri-drivers, so the freeworld driver
-    # is installed alongside, not swapped in.
-    dnf_try mesa-va-drivers-freeworld
+    # installs alongside on Workstation, or swaps in if mesa-va-drivers exists.
+    if installed mesa-va-drivers-freeworld; then
+      ok "mesa-va-drivers-freeworld already installed"
+    elif installed mesa-va-drivers; then
+      run sudo dnf swap -y mesa-va-drivers mesa-va-drivers-freeworld --allowerasing \
+        || warn "could not swap in mesa-va-drivers-freeworld"
+    else
+      dnf_try mesa-va-drivers-freeworld
+    fi
     # Deliberately omitted:
     #   - mesa-vulkan-drivers-freeworld: only adds Vulkan Video codecs, which
     #     nothing on a laptop desktop uses (decode goes through VA-API), and
@@ -947,6 +987,24 @@ stage_media() {
 
 # ----------------------------------------------------------------- 7. apps ---
 
+set_default_browser() {
+  fresh_install || return 0
+  case "$CFG_BROWSER" in
+    helium)
+      [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]] || return 1
+      if have xdg-settings; then
+        local d
+        d="$(compgen -G '/usr/share/applications/*helium*.desktop' | head -n1 || true)"
+        [[ -n $d ]] && run xdg-settings set default-web-browser "$(basename "$d")" || true
+      fi ;;
+    none)
+      ok "default browser left alone (CFG_BROWSER=none)" ;;
+    *)
+      warn "unknown CFG_BROWSER '$CFG_BROWSER' — leaving the default browser alone" ;;
+  esac
+  return 0
+}
+
 stage_apps() {
   step "7. Applications"
 
@@ -998,18 +1056,11 @@ REPO
 
   # Make it the default browser — only on first install (or with
   # --reapply-settings), so a later choice of yours is never overridden.
-  if fresh_install; then
-    case "$CFG_BROWSER" in
-      helium)
-        run_sh 'if command -v xdg-settings >/dev/null 2>&1 && [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
-                  d=$(compgen -G "/usr/share/applications/*helium*.desktop" | head -n1)
-                  [[ -n $d ]] && xdg-settings set default-web-browser "$(basename "$d")"
-                fi' || true ;;
-      none)
-        ok "default browser left alone (CFG_BROWSER=none)" ;;
-      *)
-        warn "unknown CFG_BROWSER '$CFG_BROWSER' — leaving the default browser alone" ;;
-    esac
+  if fresh_install && ! set_default_browser; then
+    ok "no desktop session — default browser queued for your next login"
+    SESSION_PENDING=1
+    run mkdir -p "$STATE_DIR"
+    run touch "$SETTINGS_PENDING"
   fi
 
   log "Spotifast + Nuvio (GitHub releases)"
@@ -1218,7 +1269,7 @@ stage_gnome() {
   # fallback, and stays current through gnome_extensions_update.
   local bms_ver
   bms_ver="$(rpm -q --qf '%{VERSION}' gnome-shell-extension-blur-my-shell 2>/dev/null || true)"
-  if [[ "$bms_ver" =~ ^[0-9]+$ ]] && (( bms_ver >= 77 )); then
+  if [[ "$bms_ver" =~ ^([0-9]+) ]] && (( BASH_REMATCH[1] >= 77 )); then
     ok "Fedora's Blur my Shell ($bms_ver) draws rounded corners itself"
   else
     not_gnome || ego_install blur-my-shell@aunetx
@@ -1444,12 +1495,12 @@ stage_session() {
     return 0
   fi
 
-  # Only the per-user halves of the gnome and audio stages: this runs from
-  # autostart, where there is no terminal to answer a sudo prompt.
+  # Only the per-user halves of the apps, gnome and audio stages: this runs
+  # from autostart, where there is no terminal to answer a sudo prompt.
   SESSION_PENDING=0
   # The marker goes as soon as the preferences are in, so an audio retry at a
   # later login does not set them again.
-  if gnome_settings; then
+  if set_default_browser && gnome_settings; then
     run rm -f "$SETTINGS_PENDING"
   else
     SESSION_PENDING=1
@@ -1590,12 +1641,15 @@ stage_health() {
   # runs on mains power and at idle I/O priority; on battery it waits.
   if [[ "$(findmnt -no FSTYPE / 2>/dev/null)" == btrfs ]]; then
     log "Btrfs scrub (monthly, on AC power)"
-    local stamp="$STATE_DIR/btrfs-scrub.last" last=0 now ac=1 f
+    local stamp="$STATE_DIR/btrfs-scrub.last" last=0 now ac=1 f seen_ac=0 any_online=0
     now="$(date +%s)"
     last="$(cat "$stamp" 2>/dev/null || echo 0)"
     for f in /sys/class/power_supply/A*/online; do
-      [[ -r $f ]] && ac="$(<"$f")" && break
+      [[ -r $f ]] || continue
+      seen_ac=1
+      [[ "$(<"$f")" == 1 ]] && any_online=1
     done
+    (( seen_ac )) && ac=$any_online
     if (( now - last > 30 * 86400 )) && [[ $ac != 1 ]]; then
       ok "scrub due, but on battery — it runs on the next run on AC power"
     elif (( now - last > 30 * 86400 )); then
@@ -1609,11 +1663,17 @@ stage_health() {
   fi
 
   log "SSD health"
-  local disk
-  # zram (compressed swap in RAM) is listed as a disk too, and often first.
-  disk="$(lsblk -ndo NAME,TYPE 2>/dev/null | awk '$2=="disk" && $1 !~ /^zram/ {print $1; exit}' || true)"
-  if [[ -n "$disk" ]]; then
-    run_sh "sudo smartctl -H /dev/$disk 2>/dev/null | grep -iE 'result|status' || true"
+  local disks="" d
+  # zram (compressed swap in RAM) is listed as a disk too, and often first;
+  # prefer internal drives over plugged-in USB sticks when checking SMART.
+  disks="$(lsblk -ndo NAME,TYPE,TRAN 2>/dev/null | awk '$2=="disk" && $1 !~ /^zram/ && $3 != "usb" {print $1}' || true)"
+  if [[ -z "$disks" ]]; then
+    disks="$(lsblk -ndo NAME,TYPE 2>/dev/null | awk '$2=="disk" && $1 !~ /^zram/ {print $1; exit}' || true)"
+  fi
+  if [[ -n "$disks" ]]; then
+    for d in $disks; do
+      run_sh "sudo smartctl -H /dev/$d 2>/dev/null | grep -iE 'result|status' || true"
+    done
   else
     ok "no disk device found"
   fi
@@ -1684,7 +1744,17 @@ stage_cleanup() {
   log "Unused Flatpak runtimes (both scopes) and repo integrity"
   run_sh "sudo flatpak uninstall --unused -y --noninteractive || true"
   run_sh "flatpak uninstall --unused -y --noninteractive || true"
-  run_sh "sudo flatpak repair || true"
+  # flatpak repair re-hashes the whole OSTree repo; run it monthly like btrfs
+  # scrub so regular maintenance runs stay fast.
+  local fp_stamp="$STATE_DIR/flatpak-repair.last" fp_last=0 fp_now
+  fp_now="$(date +%s)"
+  fp_last="$(cat "$fp_stamp" 2>/dev/null || echo 0)"
+  if (( fp_now - fp_last > 30 * 86400 )); then
+    run_sh "sudo flatpak repair || true"
+    (( DRY_RUN )) || { mkdir -p "$STATE_DIR"; printf '%s\n' "$fp_now" >"$fp_stamp"; }
+  else
+    ok "last flatpak repair $(( (fp_now - fp_last) / 86400 )) days ago — not due yet"
+  fi
 
   log "Journal trim (2 weeks / 500M)"
   run sudo journalctl --vacuum-time=2weeks --vacuum-size=500M || true

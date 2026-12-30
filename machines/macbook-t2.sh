@@ -214,15 +214,15 @@ machine_gpu() {
   if [[ "$(cat "$stamp" 2>/dev/null || true)" == "$rev" ]] \
      && installed intel-media-driver && installed mesa-va-drivers-freeworld; then
     ok "KAIT2EN video decode drivers in place (KAIT2EN ${rev:0:7})"
-    return 0
-  fi
-
-  log "KAIT2EN hardware video decode (scripts/fedora/install-hardware-video-decoding.sh)"
-  if run sudo bash "$script"; then
-    (( DRY_RUN )) || printf '%s\n' "$rev" >"$stamp"
   else
-    warn "KAIT2EN's video decode script failed — see above; the next run tries again"
+    log "KAIT2EN hardware video decode (scripts/fedora/install-hardware-video-decoding.sh)"
+    if run sudo bash "$script"; then
+      (( DRY_RUN )) || printf '%s\n' "$rev" >"$stamp"
+    else
+      warn "KAIT2EN's video decode script failed — see above; the next run tries again"
+    fi
   fi
+  dnf_try vulkan-tools
   return 0
 }
 
@@ -233,7 +233,8 @@ machine_gpu() {
 machine_night_light_ok() {
   local state
   state="$(systemctl --user is-enabled t2-truetone.service 2>/dev/null || true)"
-  if [[ $state == enabled ]]; then
+  if [[ $state == enabled || $state == enabled-runtime ]] \
+     || systemctl --user is-active --quiet t2-truetone.service 2>/dev/null; then
     ok "True Tone (KAIT2EN) manages the screen colour — Night Light left alone"
     return 1
   fi

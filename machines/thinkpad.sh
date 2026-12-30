@@ -126,11 +126,14 @@ _ee_autoload_one() {
   fi
   file="$data/autoload/output/${device//\//_}:${route//\//_}.json"
   [[ -f "$file" ]] && (( ! FORCE_SETTINGS )) && return 0
+  local esc_desc="${devdesc//\\/\\\\}" esc_route="${route//\\/\\\\}"
+  esc_desc="${esc_desc//\"/\\\"}"
+  esc_route="${esc_route//\"/\\\"}"
   write_file "$file" <<JSON
 {
     "device": "$device",
-    "device-description": "$devdesc",
-    "device-profile": "$route",
+    "device-description": "$esc_desc",
+    "device-profile": "$esc_route",
     "preset-name": "$preset"
 }
 JSON
@@ -502,7 +505,9 @@ ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10ec", ATTR{class}=="0xff
     run sudo udevadm control --reload || true
     ok "card reader kept awake (sees SD cards as soon as they go in)"
   fi
-  run_sh "echo on | sudo tee $found/power/control >/dev/null"
+  if [[ "$(cat "$found/power/control" 2>/dev/null || true)" != "on" ]]; then
+    run_sh "echo on | sudo tee '$found/power/control' >/dev/null"
+  fi
   return 0
 }
 
